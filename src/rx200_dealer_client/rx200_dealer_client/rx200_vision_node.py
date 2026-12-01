@@ -13,13 +13,15 @@ from rclpy.time import Time
 from rclpy.duration import Duration
 from interbotix_common_modules import angle_manipulation
 from rx200_dealer_interfaces.srv import GetClusterCoordinates
+from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.executors import MultiThreadedExecutor
 
 GET_CLUSTER_COORDINATES_SRV_NAME: str = "get_cluster_coordinates"
 
 class Colour(Enum):
     UNKNOWN = 0
     RED = 1
-    GREEN = 2
+    YELLOW = 2
     BLUE = 3
 
 @dataclass
@@ -30,6 +32,9 @@ class Position:
 
 class RX200VisionNode(Node):
     def __init__(self):
+        super().__init__('rx200_vision')
+        self.create_service(GetClusterCoordinates, GET_CLUSTER_COORDINATES_SRV_NAME, self.handle_get_cluster_coordinates)
+
         self.set_params_client = self.create_client(
             FilterParams,
             f'/pc_filter/set_filter_params'
@@ -42,25 +47,24 @@ class RX200VisionNode(Node):
         self._wait_for_service(self.enable_pipeline_client)
         self.get_cluster_positions_client = self.create_client(
             ClusterInfoArray,
-            f'/pc_filter/get_cluster_positions'
+            f'/pc_filter/get_cluster_positions',
+            callback_group=ReentrantCallbackGroup(),
         )
         self._wait_for_service(self.get_cluster_positions_client)
 
         self.tf_buffer = tf2_ros.Buffer()
         self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
 
-        self.create_service(GetClusterCoordinates, GET_CLUSTER_COORDINATES_SRV_NAME, self.handle_get_cluster_coordinates)
-
-        self._enable_pipeline()
+        # self._enable_pipeline()
 
     def _enable_pipeline(self, enable: bool = True):
         future = self.enable_pipeline_client.call_async(SetBool.Request(data=enable))
         rclpy.spin_until_future_complete(self, future) # TODO: Not sure this works
 
-    def handle_get_cluster_coordinates(self, request, response):
+    async def handle_get_cluster_coordinates(self, request, response):
         try:
             colour = Colour(request.colour_code)
-            clusters = self._get_clusters(request.reference_frame, colour)
+            clusters = await self._get_clusters(request.reference_frame, colour)
             response.num_clusters = len(clusters)
             for i in range(len(clusters)):
                 response.x.append(clusters[i].x)
@@ -74,12 +78,13 @@ class RX200VisionNode(Node):
         response.succeeded = True
         return response
 
-    def _get_clusters(self, reference_frame: str, colour: Colour) -> list[Position]:
-        future = self.get_cluster_positions_client.call_async(
-            ClusterInfoArray.Request()
+    async def _get_clusters(self, reference_frame: str, colour: Colour) -> list[Position]:
+        self.get_logger().info(f"get clusters called for colour {colour}")
+        response = await self.get_cluster_positions_client.call_async(
+            ClusterInfoArray.Request(),
         )
-        rclpy.spin_until_future_complete(self, future) # TODO: Not sure this works
-        clusters: list[ClusterInfo] = future.result().clusters
+        clusters: list[ClusterInfo] = response.clusters
+        self.get_logger().info(f"get_cluster_positions_client returned")
         # TODO: Do we need to do sampling like what is presented in interbotix_ws/src/interbotix_ros_toolboxes/interbotix_perception_toolbox/interbotix_perception_modules/interbotix_perception_modules/pointcloud.py
 
         # Filter out clusters that don't match the colour requested for
@@ -126,12 +131,10 @@ class RX200VisionNode(Node):
 
         return output
 
-    def _matches_colour(self, colour: Colour, rgb: list[float]) -> bool:
-        if len(rgb) != 3:
-            raise ValueError(f"The wrong size RBG list provided: {rgb}")
-        r = rgb[0]/255.0
-        g = rgb[1]/255.0
-        b = rgb[2]/255.0
+    def _matches_colour(self, colour: Colour, rgb) -> bool:
+        r = rgb.r/255.0
+        g = rgb.g/255.0
+        b = rgb.b/255.0
 
         # Not recommended to use RGB for colour matching as it is affected
         # by shadowing. First convert to HSV
@@ -141,8 +144,8 @@ class RX200VisionNode(Node):
         match colour:
             case Colour.BLUE:
                 return 0.55 < hue < 0.65
-            case Colour.GREEN:
-                return 0.3 < hue < 0.4
+            case Colour.YELLOW:
+                return 0.1 < hue < 0.15
             case Colour.RED:
                 return hue < 0.025
             case _:
@@ -169,8 +172,8 @@ class RX200VisionNode(Node):
 
 def main(args = None):
     rclpy.init(args=args)
-    node = RX200VisionNode('rx200_vision')
-    rclpy.spin(node)
+    node = RX200VisionNode()
+    rclpy.spin(node, executor=MultiThreadedExecutor())
     rclpy.shutdown()
 
 if __name__ == '__main__':
