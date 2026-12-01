@@ -9,9 +9,13 @@
 
   <exec_depend>ros2launch</exec_depend>
   <exec_depend>interbotix_xsarm_moveit</exec_depend>
+
   <exec_depend>interbotix_perception_modules</exec_depend>
   <exec_depend>realsense2_camera</exec_depend>
   <exec_depend>interbotix_xsarm_perception</exec_depend>
+
+  <exec_depend>python3-tk</exec_depend>
+
   
   <test_depend>ament_copyright</test_depend>
   <test_depend>ament_flake8</test_depend>
@@ -24,6 +28,7 @@
   <depend>geometry_msgs</depend>
   <depend>quaternion_from_euler</depend>
   <depend>rx200_dealer_interfaces</depend>
+  <depend>std_msgs</depend>
 
   <export>
     <build_type>ament_python</build_type>

@@ -1,3 +1,6 @@
+import math
+import time
+
 import rclpy
 import numpy # TODO: Not sure if allowed
 from rclpy.node import Node
@@ -24,6 +27,12 @@ class Colour(Enum):
     YELLOW = 2
     BLUE = 3
 
+REFERENCE_HUES = {
+    Colour.RED: 0.0,
+    Colour.YELLOW: 0.14,
+    Colour. BLUE: 0.60,
+}
+
 @dataclass
 class Position:
     x: float
@@ -34,6 +43,19 @@ class RX200VisionNode(Node):
     def __init__(self):
         super().__init__('rx200_vision')
         self.create_service(GetClusterCoordinates, GET_CLUSTER_COORDINATES_SRV_NAME, self.handle_get_cluster_coordinates)
+
+
+        # Colour classification
+        self.declare_parameter("min_saturation", 0.3)
+        self.declare_parameter("min_value", 0.2)
+        self.declare_parameter("max_hue_difference", 0.08)
+        self.declare_parameter("log_colours", False)
+
+        # Averaging several point clouds
+        self.declare_parameter("num_samples", 5)
+        self.declare_parameter("sample_period", 0.1)
+        self.declare_parameter("match_tolerance", 0.02)
+        self.declare_parameter("min_match_ratio", 0.6)
 
         self.set_params_client = self.create_client(
             FilterParams,
@@ -83,9 +105,13 @@ class RX200VisionNode(Node):
         response = await self.get_cluster_positions_client.call_async(
             ClusterInfoArray.Request(),
         )
-        clusters: list[ClusterInfo] = response.clusters
-        self.get_logger().info(f"get_cluster_positions_client returned")
+        samples = await self._sample_clusters()
+        clusters: list[ClusterInfo] = self._average_clusters(samples)
+        self.get_logger().info(f"Avereraged {len(clusters)} cluser(s) over {len(samples)} sample(s)")
         # TODO: Do we need to do sampling like what is presented in interbotix_ws/src/interbotix_ros_toolboxes/interbotix_perception_toolbox/interbotix_perception_modules/interbotix_perception_modules/pointcloud.py
+
+        if self.get_parameter("log_colours").value:
+            self._log_colours(clusters)
 
         # Filter out clusters that don't match the colour requested for
         filtered_clusters: list[ClusterInfo] = []
@@ -131,10 +157,86 @@ class RX200VisionNode(Node):
 
         return output
 
+    async def _sample_clusters(self) -> list[list[ClusterInfo]]:
+        num_samples = int(self.get_parameter("num_samples").value)
+        period = float(self.get_parameter("sample_period").value)
+        samples = []
+        for i in range (num_samples):
+            response = await self.get_cluster_positions_client.call_async(ClusterInfoArray.Request())
+            samples.append(list(response.clusters))
+            if i < num_samples -1:
+                time.sleep(period)
+        return samples
+
+    @staticmethod
+    def _distance(a, b) -> float:
+        return math.sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2)
+
+    def _average_clusters(self, samples: list[list[CLL
+        if not samples:
+            return []
+        tolerance = float(self.get_parameter("match_tolerance").value)
+        min_matches = max(1, math.ceil(float(self.get_parameter("min_match_ratio").value) * len(samples)))
+        reference = max(samples, key=len)
+
+        averaged = []
+        for ref in reference:
+            matches = []
+            for clusters in samples:
+                nearest = min(clusters, key=lambda c: self._distance(c.position, ref.position), default=None)
+                if nearest is not None and self._distance(nearest.position, ref.position) <= tolerance:
+                    matches.append(nearest)
+            if len(matches) < min_matches:
+                self.get_logger().warning("Ignoring a cluster than only appeared n some samples (flicker)")
+                continue
+
+            n = len(matches)
+            avg = ClusterInfo()
+            avg.frame_id = ref.frame_id
+            avg.position.x = sum(c.position.x for c in matches) / n  
+            avg.position.y = sum(c.position.y for c in matches) / n 
+            avg.position.z = sum(c.position.z for c in matches) / n 
+            avg.color.r = sum(c.color.r for c in matches) / n
+            avg.color.g = sum(c.color.g for c in matches) / n
+            avg.color.b = sum(c.color.b for c in matches) / n
+            avg.min_z_point.x = sum(c.min_z_point.x for c in matches) / n
+            avg.min_z_point.y = sum(c.min_z_point.y for c in matches) / n
+            avg.min_z_point.z = sum(c.min_z_point.z for c in matches) / n
+            avg.num_points = int(sum(c.num_points for c in matches) / n)
+            averaged.append(avg)
+        return averaged
+
+    @staticmethod
+    def _to_hsv(rgb):
+        return rgb_to_hsv(rgb.r / 255.0, rgb.g / 255.0, rgb.b / 255.0)
+
+    @staticmethod
+    def _hue_distance(a: float, b: float) -> float:
+        d = abs(a -b)
+        return min(d, 1.0 - d)
+    
+    def _classify(self, rgb) -> Colour:
+        hue, sat, val = self._to_hsv(rgb)
+        if sat < self.get_parameter("min_saturation").value or val < self.get_parameter("min_value").value:
+            return Colour.UNKNOWN
+
+        best = min(REFERENCE_HUES, key=lambda c: self._hue_distance(hue, REFERENCE_HUES[c]))
+        if self._hue_distance(hue, REFERENCE_HUES[best]) > self.get_parameter("max_hue_difference").value:
+            return Colour.UNKNOWN
+        return best
+        
+    def _log_colours(self, clusters: list[ClusterInfo]):
+        for i, cluster in enumerate(clusters):
+            hue, sat, val = self._to_hsv(cluster.color)
+            self.get_logger().info(
+                f"cluster {i} (camera frame x={cluster.position.x: .3f}, y={cluster.position.y: .3f})"
+                f"h={hue:.3f} s={sat:.2f} v={val:.2f} ->{self._classify(cluster.color).name}"
+            )
+
     def _matches_colour(self, colour: Colour, rgb) -> bool:
-        r = rgb.r/255.0
-        g = rgb.g/255.0
-        b = rgb.b/255.0
+        if color == Colour.UNKNOWN:
+            raise NotImplementedError("Ask for a specific colour (red, yellow or blue)")
+        return self._classify(rgb) == colour
 
         # Not recommended to use RGB for colour matching as it is affected
         # by shadowing. First convert to HSV
