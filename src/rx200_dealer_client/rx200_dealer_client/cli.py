@@ -4,8 +4,9 @@ import sys
 import rclpy
 from rclpy.node import Node
 from rclpy.utilities import remove_ros_args
-from rx200_dealer_interfaces.srv import PickAndPlaceCard, PointToPosition, ValidatePickAndPlaceCard
+from rx200_dealer_interfaces.srv import GetClusterCoordinates, PickAndPlaceCard, PointToPosition, ValidatePickAndPlaceCard
 from rx200_dealer_client.rx200_dealer_client_node import PICK_AND_PLACE_SRV_NAME, POINT_TO_POSITION_SRV_NAME, VALIDATE_PICK_AND_PLACE_SRV_NAME, TableCoordinates
+from rx200_dealer_client.rx200_vision_node import Colour, GET_CLUSTER_COORDINATES_SRV_NAME
 
 SRV_TIMEOUT_SECS = 10
 
@@ -20,6 +21,12 @@ class ServicesClient:
 
         self.validate_pick_and_place_client = node.create_client(ValidatePickAndPlaceCard, VALIDATE_PICK_AND_PLACE_SRV_NAME)
         self._wait_for_service(self.validate_pick_and_place_client)
+
+        self.get_cluster_coordinates_client = node.create_client(
+            GetClusterCoordinates,
+            GET_CLUSTER_COORDINATES_SRV_NAME
+        )
+        self._wait_for_service(self.get_cluster_coordinates_client)
 
     def _wait_for_service(self, client):
         discovery_timeout_sec = 3.0
@@ -80,6 +87,25 @@ class ServicesClient:
         else:
             raise ValueError(f'Rejected: {response.error}')
 
+    def get_block_coordinates(self, colour: Colour) -> list[TableCoordinates]:
+        future = self.get_cluster_coordinates_client.call_async(
+            GetClusterCoordinates.Request(
+                reference_frame = "rx200/base_link",
+                colour_code = colour.value,
+            )
+        )
+        rclpy.spin_until_future_complete(self.node, future, timeout_sec=SRV_TIMEOUT_SECS)
+        
+        response = future.result()
+        if not response.succeeded:
+            raise RuntimeError(f"An error was raised when trying to get block coordinates: {response.error}")
+
+        result: list[TableCoordinates] = []
+        for i in range(response.num_clusters):
+            result.append(TableCoordinates(response.x[i], response.y[i]))
+
+        return result
+
 
 def parse_coordinates(arg):
     position = arg.strip()
@@ -96,18 +122,19 @@ def parse_coordinates(arg):
 
 
 def deal(srv_client, start_coords: TableCoordinates, end_coords: TableCoordinates):
-    srv_client.validate_pick_and_place(start_coords, end_coords)
-    srv_client.point_to_position(start_coords)
+    coordinates = srv_client.get_block_coordinates(Colour.YELLOW)
 
     try:
-        answer = input("Wait for the sequence to complete, then Place the card between the gripper's left and right fingers, then press enter to deal it (or type 'c' to cancel): ")
+        answer = input(f"Press enter to proceed to {coordinates[0]}: ")
     except EOFError:
+        answer = 'c'
+    except IndexError:
         answer = 'c'
     if answer.strip().lower() in ('c', 'cancel'):
         print("Deal cancelled")
         return
 
-    srv_client.pick_and_place(start_coords, end_coords)
+    srv_client.point_to_position(coordinates[0])
 
 
 def build_parser():

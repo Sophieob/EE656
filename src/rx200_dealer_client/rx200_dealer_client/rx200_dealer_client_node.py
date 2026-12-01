@@ -56,7 +56,7 @@ class RX200DealerClientNode(Node):
         # Motion safety and timing parameters: radius_max and radius_min limit define the
         # safe workspace box (in meters), roll, pitch and yaw limits defne the allowed
         # orientations (in degrees) and the stop_delay is the pause between steps
-        self.declare_parameter("radius_max", 0.31)
+        self.declare_parameter("radius_max", 1)
         self.declare_parameter("radius_min", 0.1)
 
         # Allowed Euler-angle ranges (degrees). These limit requested poses,
@@ -93,11 +93,14 @@ class RX200DealerClientNode(Node):
 
         # Upright home position as exact angles (in radians), recorded from simulated robot in 'Upright' pose from RViz in /joint_states
         self.home_joints = {
-            'waist': 0.0,
-            'shoulder': 0.0,
-            'elbow': -1.57,
-            'wrist_angle': 0.0,
-            'wrist_rotate': 0.0,
+            'waist':0.0,
+            'shoulder':-0.21168935298919678,
+            'elbow':0.2960582971572876,
+            'wrist_angle':0.8068739175796509,
+            'wrist_rotate':0.0,
+            'gripper':0.0076699042692780495,
+            'left_finger':0.019601261243224144,
+            'right_finger':-0.019601261243224144,
         }
         self.home_pose = lambda: self.send_joint_pose(self.home_joints) # Updates for upright home position according to RViz coordinates
         self.step_delay = 0.5 # seconds to wait between steps

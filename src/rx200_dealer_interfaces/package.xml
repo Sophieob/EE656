@@ -2,10 +2,10 @@
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>rx200_dealer_interfaces</name>
-  <version>0.0.0</version>
-  <description>TODO: Package description</description>
-  <maintainer email="jason.rogena.2027@mumail.ie">ubuntu</maintainer>
-  <license>TODO: License declaration</license>
+  <version>0.2.0</version>
+  <description>ROS 2 card-dealing project built around the Interbotix RX200 robotic arm</description>
+  <maintainer email="jason.rogena.2027@mumail.ie">Maynooth University MSc. Robotics and Embedded AI Group 5</maintainer>
+  <license>MIT</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
   <buildtool_depend>rosidl_default_generators</buildtool_depend>

@@ -28,6 +28,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/PickAndPlaceCard.srv"
   "srv/ValidatePickAndPlaceCard.srv"
   "srv/PointToPosition.srv"
+  "srv/GetClusterCoordinates.srv"
 )
 
 ament_export_dependencies(rosidl_default_runtime)
