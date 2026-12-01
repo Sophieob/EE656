@@ -71,9 +71,9 @@ def generate_launch_description():
         executable='rx200_dealer',
         output='screen',
     )
-    cube_stacking_node = Node(
+    vision_node = Node(
         package='rx200_dealer_client',
-        executable='cube_stacking',
+        executable='rx200_vision',
         output='screen',
     )
     # Closing the GUI window shuts everything down
@@ -93,6 +93,6 @@ def generate_launch_description():
         interbotix_moveit,
         realsense_camera,
         dealer_node,
-        # cube_stacking_node, #TODO
+        vision_node,
         # stacking_gui_node, #TODO
     ])

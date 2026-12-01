@@ -1,0 +1,11 @@
+# Request
+string reference_frame
+uint8 colour_code # Codes are from the enum values in rx200_vision_node.py
+---
+# Response
+bool succeeded
+string error ""
+uint8 num_clusters 0 # Expect that the sizes of x, y, and z should match num_clusters. Unbounded arrays are empty by default
+float64[] x
+float64[] y
+float64[] z
