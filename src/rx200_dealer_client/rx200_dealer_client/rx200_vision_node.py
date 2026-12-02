@@ -29,8 +29,8 @@ class Colour(Enum):
 
 REFERENCE_HUES = {
     Colour.RED: 0.0,
-    Colour.YELLOW: 0.14,
-    Colour. BLUE: 0.60,
+    Colour.YELLOW: 0.13,
+    Colour.BLUE: 0.59,
 }
 
 @dataclass
@@ -48,7 +48,7 @@ class RX200VisionNode(Node):
         # Colour classification
         self.declare_parameter("min_saturation", 0.3)
         self.declare_parameter("min_value", 0.2)
-        self.declare_parameter("max_hue_difference", 0.08)
+        self.declare_parameter("max_hue_difference", 0.05)
         self.declare_parameter("log_colours", False)
 
         # Averaging several point clouds
@@ -102,12 +102,9 @@ class RX200VisionNode(Node):
 
     async def _get_clusters(self, reference_frame: str, colour: Colour) -> list[Position]:
         self.get_logger().info(f"get clusters called for colour {colour}")
-        response = await self.get_cluster_positions_client.call_async(
-            ClusterInfoArray.Request(),
-        )
         samples = await self._sample_clusters()
         clusters: list[ClusterInfo] = self._average_clusters(samples)
-        self.get_logger().info(f"Avereraged {len(clusters)} cluser(s) over {len(samples)} sample(s)")
+        self.get_logger().info(f"Averaged {len(clusters)} cluser(s) over {len(samples)} sample(s)")
         # TODO: Do we need to do sampling like what is presented in interbotix_ws/src/interbotix_ros_toolboxes/interbotix_perception_toolbox/interbotix_perception_modules/interbotix_perception_modules/pointcloud.py
 
         if self.get_parameter("log_colours").value:
@@ -172,7 +169,7 @@ class RX200VisionNode(Node):
     def _distance(a, b) -> float:
         return math.sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2)
 
-    def _average_clusters(self, samples: list[list[CLL
+    def _average_clusters(self, samples: list[list[ClusterInfo]]) -> list[ClusterInfo]:
         if not samples:
             return []
         tolerance = float(self.get_parameter("match_tolerance").value)
@@ -234,7 +231,7 @@ class RX200VisionNode(Node):
             )
 
     def _matches_colour(self, colour: Colour, rgb) -> bool:
-        if color == Colour.UNKNOWN:
+        if colour == Colour.UNKNOWN:
             raise NotImplementedError("Ask for a specific colour (red, yellow or blue)")
         return self._classify(rgb) == colour
 
