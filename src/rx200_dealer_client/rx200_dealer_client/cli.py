@@ -4,8 +4,8 @@ import sys
 import rclpy
 from rclpy.node import Node
 from rclpy.utilities import remove_ros_args
-from rx200_dealer_interfaces.srv import GetClusterCoordinates, PickAndPlaceCard, PointToPosition, ValidatePickAndPlaceCard
-from rx200_dealer_client.rx200_dealer_client_node import PICK_AND_PLACE_SRV_NAME, POINT_TO_POSITION_SRV_NAME, VALIDATE_PICK_AND_PLACE_SRV_NAME, TableCoordinates
+from rx200_dealer_interfaces.srv import GetClusterCoordinates, PickAndPlaceCard, PointToPosition, ValidatePickAndPlaceCard, GoHome
+from rx200_dealer_client.rx200_dealer_client_node import PICK_AND_PLACE_SRV_NAME, POINT_TO_POSITION_SRV_NAME, VALIDATE_PICK_AND_PLACE_SRV_NAME, GO_HOME_SRV_NAME, TableCoordinates
 from rx200_dealer_client.rx200_vision_node import Colour, GET_CLUSTER_COORDINATES_SRV_NAME
 
 SRV_TIMEOUT_SECS = 10
@@ -27,6 +27,12 @@ class ServicesClient:
             GET_CLUSTER_COORDINATES_SRV_NAME
         )
         self._wait_for_service(self.get_cluster_coordinates_client)
+
+        self.go_home_client = node.create_client(
+            GoHome,
+            GO_HOME_SRV_NAME
+        )
+        self._wait_for_service(self.go_home_client)
 
     def _wait_for_service(self, client):
         discovery_timeout_sec = 3.0
@@ -63,10 +69,10 @@ class ServicesClient:
             request = ValidatePickAndPlaceCard.Request(start_x=start_coords.x, start_y=start_coords.y, end_x=end_coords.x, end_y=end_coords.y)
             future = self.validate_pick_and_place_client.call_async(request)
             rclpy.spin_until_future_complete(self.node, future, timeout_sec=SRV_TIMEOUT_SECS)
-    
+
             if not future.done():
                 raise RuntimeError(f'No response from {VALIDATE_PICK_AND_PLACE_SRV_NAME} within {SRV_TIMEOUT_SECS}s')
-    
+
             response = future.result()
             if response.accepted:
                 print(f'Validated: ({start_coords.x}, {start_coords.y}) -> ({end_coords.x}, {end_coords.y})')
@@ -87,6 +93,20 @@ class ServicesClient:
         else:
             raise ValueError(f'Rejected: {response.error}')
 
+    def go_home(self):
+        request = GoHome.Request()
+        future = self.go_home_client.call_async(request)
+        rclpy.spin_until_future_complete(self.node, future, timeout_sec=SRV_TIMEOUT_SECS)
+
+        if not future.done():
+            raise RuntimeError(f'No response from {POINT_TO_POSITION_SRV_NAME} within {SRV_TIMEOUT_SECS}s')
+
+        response = future.result()
+        if response.accepted:
+            print(f'Going home')
+        else:
+            raise ValueError(f'Rejected: {response.error}')
+
     def get_block_coordinates(self, colour: Colour) -> list[TableCoordinates]:
         future = self.get_cluster_coordinates_client.call_async(
             GetClusterCoordinates.Request(
@@ -95,7 +115,7 @@ class ServicesClient:
             )
         )
         rclpy.spin_until_future_complete(self.node, future, timeout_sec=SRV_TIMEOUT_SECS)
-        
+
         response = future.result()
         if not response.succeeded:
             raise RuntimeError(f"An error was raised when trying to get block coordinates: {response.error}")
@@ -161,6 +181,7 @@ def main(args=None):
     exit_code = 0
     try:
         srv_client = ServicesClient(node)
+        srv_client.go_home()
         if parsed.command == 'deal':
             deal(srv_client, parsed.start, parsed.end)
     except KeyboardInterrupt:

@@ -60,7 +60,9 @@ def generate_launch_description():
         launch_arguments={
             'camera_name': 'camera',
             'pointcloud.enable': 'true',
-            'align_depth.enable': 'true'
+            'align_depth.enable': 'true',
+            'depth_module.depth_profile': '848,480,30',
+            'rgb_camera.color_profile': '848,480,30',
         }.items(),
         condition=IfCondition(use_camera),
     )

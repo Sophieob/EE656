@@ -59,14 +59,10 @@ class RX200VisionNode(Node):
 
         self.set_params_client = self.create_client(
             FilterParams,
-            f'/pc_filter/set_filter_params'
-        ) # TODO: Not sure if needed
-        self._wait_for_service(self.set_params_client)
-        self.enable_pipeline_client = self.create_client(
-            SetBool,
-            f'/pc_filter/enable_pipeline'
+            f'/pc_filter/set_filter_params',
+            callback_group=ReentrantCallbackGroup(),
         )
-        self._wait_for_service(self.enable_pipeline_client)
+        self._wait_for_service(self.set_params_client)
         self.get_cluster_positions_client = self.create_client(
             ClusterInfoArray,
             f'/pc_filter/get_cluster_positions',
@@ -77,11 +73,25 @@ class RX200VisionNode(Node):
         self.tf_buffer = tf2_ros.Buffer()
         self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
 
-        # self._enable_pipeline()
+    async def _set_filter_params(self):
+        # Based on the params we set in class
+        params = FilterParams.Request()
+        params.cluster_max_size = 1000
+        params.cluster_min_size = 50
+        params.cluster_tol = 0.02
+        params.plane_dist_thresh = 0.005
+        params.plane_max_iter = 100
+        params.ror_min_neighbors = 8
+        params.ror_radius_search = 0.01
+        params.voxel_leaf_size = 0.004
+        params.x_filter_max = 0.5
+        params.x_filter_min = -0.5
+        params.y_filter_max = 0.5
+        params.y_filter_min = -0.5
+        params.z_filter_max = 0.56
+        params.z_filter_min = 0.2
 
-    def _enable_pipeline(self, enable: bool = True):
-        future = self.enable_pipeline_client.call_async(SetBool.Request(data=enable))
-        rclpy.spin_until_future_complete(self, future) # TODO: Not sure this works
+        await self.set_params_client.call_async(params)
 
     async def handle_get_cluster_coordinates(self, request, response):
         try:
