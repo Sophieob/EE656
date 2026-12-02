@@ -37,14 +37,10 @@ class RX200VisionNode(Node):
 
         self.set_params_client = self.create_client(
             FilterParams,
-            f'/pc_filter/set_filter_params'
-        ) # TODO: Not sure if needed
-        self._wait_for_service(self.set_params_client)
-        self.enable_pipeline_client = self.create_client(
-            SetBool,
-            f'/pc_filter/enable_pipeline'
+            f'/pc_filter/set_filter_params',
+            callback_group=ReentrantCallbackGroup(),
         )
-        self._wait_for_service(self.enable_pipeline_client)
+        self._wait_for_service(self.set_params_client)
         self.get_cluster_positions_client = self.create_client(
             ClusterInfoArray,
             f'/pc_filter/get_cluster_positions',
@@ -55,11 +51,25 @@ class RX200VisionNode(Node):
         self.tf_buffer = tf2_ros.Buffer()
         self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
 
-        # self._enable_pipeline()
+    async def _set_filter_params(self):
+        # Based on the params we set in class
+        params = FilterParams.Request()
+        params.cluster_max_size = 1000
+        params.cluster_min_size = 50
+        params.cluster_tol = 0.02
+        params.plane_dist_thresh = 0.005
+        params.plane_max_iter = 100
+        params.ror_min_neighbors = 8
+        params.ror_radius_search = 0.01
+        params.voxel_leaf_size = 0.004
+        params.x_filter_max = 0.5
+        params.x_filter_min = -0.5
+        params.y_filter_max = 0.5
+        params.y_filter_min = -0.5
+        params.z_filter_max = 0.56
+        params.z_filter_min = 0.2
 
-    def _enable_pipeline(self, enable: bool = True):
-        future = self.enable_pipeline_client.call_async(SetBool.Request(data=enable))
-        rclpy.spin_until_future_complete(self, future) # TODO: Not sure this works
+        await self.set_params_client.call_async(params)
 
     async def handle_get_cluster_coordinates(self, request, response):
         try:
@@ -80,6 +90,9 @@ class RX200VisionNode(Node):
 
     async def _get_clusters(self, reference_frame: str, colour: Colour) -> list[Position]:
         self.get_logger().info(f"get clusters called for colour {colour}")
+
+        # await self._set_filter_params() # TODO: Figure out if needed
+
         response = await self.get_cluster_positions_client.call_async(
             ClusterInfoArray.Request(),
         )
@@ -138,19 +151,22 @@ class RX200VisionNode(Node):
 
         # Not recommended to use RGB for colour matching as it is affected
         # by shadowing. First convert to HSV
+        # Because the viewport sees black, we can't just use hue to detect
+        # blue and red since black clusters cause false positive detection
 
-        hue, _, _ = rgb_to_hsv(r, g, b)
+        hue, saturation, value = rgb_to_hsv(r, g, b)
+        has_colour = value > 0.2 and saturation > 0.35
 
         match colour:
             case Colour.BLUE:
-                return 0.55 < hue < 0.65
+                return has_colour and 0.55 < hue < 0.65
             case Colour.YELLOW:
-                return 0.1 < hue < 0.15
+                return has_colour and 0.1 < hue < 0.15
             case Colour.RED:
-                return hue < 0.025
+                return has_colour and (hue < 0.03 or hue > 0.9)
             case _:
                 raise NotImplementedError(f"No support yet for colour matching for colour {colour}")
-        
+
         return False
 
     @staticmethod
