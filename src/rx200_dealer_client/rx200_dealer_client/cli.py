@@ -4,9 +4,10 @@ import sys
 import rclpy
 from rclpy.node import Node
 from rclpy.utilities import remove_ros_args
-from rx200_dealer_interfaces.srv import GetClusterCoordinates, PickAndPlaceCard, PointToPosition, ValidatePickAndPlaceCard, GoHome
+from rx200_dealer_interfaces.srv import GetClusterCoordinates, PickAndPlaceCard, PointToPosition, ValidatePickAndPlaceCard, GoHome, GetClusterTopRotation
 from rx200_dealer_client.rx200_dealer_client_node import PICK_AND_PLACE_SRV_NAME, POINT_TO_POSITION_SRV_NAME, VALIDATE_PICK_AND_PLACE_SRV_NAME, GO_HOME_SRV_NAME, TableCoordinates
-from rx200_dealer_client.rx200_vision_node import Colour, GET_CLUSTER_COORDINATES_SRV_NAME
+from rx200_dealer_client.rx200_vision_node import Colour, GET_CLUSTER_COORDINATES_SRV_NAME, GET_CLUSTER_TOP_ROTATION_SRV_NAME
+import time
 
 SRV_TIMEOUT_SECS = 10
 
@@ -34,6 +35,12 @@ class ServicesClient:
         )
         self._wait_for_service(self.go_home_client)
 
+        self.get_cluster_top_rotation_client = node.create_client(
+            GetClusterTopRotation,
+            GET_CLUSTER_TOP_ROTATION_SRV_NAME
+        )
+        self._wait_for_service(self.get_cluster_top_rotation_client)
+
     def _wait_for_service(self, client):
         discovery_timeout_sec = 3.0
         check_interval_sec = 0.2
@@ -51,8 +58,8 @@ class ServicesClient:
                 "Launch MoveIt and the RX200 dealer node first, then run the CLI again."
             )
 
-    def pick_and_place(self, start_coords: TableCoordinates, end_coords: TableCoordinates):
-        request = PickAndPlaceCard.Request(start_x=start_coords.x, start_y=start_coords.y, end_x=end_coords.x, end_y=end_coords.y)
+    def pick_and_place(self, start_coords: TableCoordinates, end_coords: TableCoordinates, start_roll_degrees: float = 0.0):
+        request = PickAndPlaceCard.Request(start_x=start_coords.x, start_y=start_coords.y, end_x=end_coords.x, end_y=end_coords.y, start_roll_degrees=start_roll_degrees)
         future = self.pick_and_place_client.call_async(request)
         rclpy.spin_until_future_complete(self.node, future, timeout_sec=SRV_TIMEOUT_SECS)
 
@@ -126,6 +133,20 @@ class ServicesClient:
 
         return result
 
+    def get_block_top_rotation(self, colour: Colour) -> float:
+        future = self.get_cluster_top_rotation_client.call_async(
+            GetClusterTopRotation.Request(
+                colour_code = colour.value,
+            )
+        )
+        rclpy.spin_until_future_complete(self.node, future, timeout_sec=SRV_TIMEOUT_SECS)
+
+        response = future.result()
+        if not response.succeeded:
+            raise RuntimeError(f"An error was raised when trying to get block coordinates: {response.error}")
+
+        return response.rotation_degrees
+
 
 def parse_coordinates(arg):
     position = arg.strip()
@@ -142,7 +163,8 @@ def parse_coordinates(arg):
 
 
 def deal(srv_client, start_coords: TableCoordinates, end_coords: TableCoordinates):
-    coordinates = srv_client.get_block_coordinates(Colour.YELLOW)
+    colour = Colour.YELLOW
+    coordinates = srv_client.get_block_coordinates(colour)
 
     try:
         answer = input(f"Press enter to proceed to {coordinates[0]}: ")
@@ -155,6 +177,12 @@ def deal(srv_client, start_coords: TableCoordinates, end_coords: TableCoordinate
         return
 
     srv_client.point_to_position(coordinates[0])
+    print("sleeping")
+    time.sleep(10)
+    rotation = srv_client.get_block_top_rotation(colour)
+    end_coords = TableCoordinates(x=-0.1, y=0.2)
+    srv_client.pick_and_place(coordinates[0], end_coords, rotation)
+
 
 
 def build_parser():
