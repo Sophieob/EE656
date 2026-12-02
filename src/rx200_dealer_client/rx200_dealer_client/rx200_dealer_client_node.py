@@ -4,7 +4,7 @@ import math
 import time
 from dataclasses import dataclass
 from enum import Enum
-from rx200_dealer_interfaces.srv import PickAndPlaceCard, PointToPosition, ValidatePickAndPlaceCard
+from rx200_dealer_interfaces.srv import PickAndPlaceCard, PointToPosition, ValidatePickAndPlaceCard, GoHome
 
 import rclpy
 from rclpy.node import Node
@@ -26,6 +26,7 @@ from tf_transformations import quaternion_from_euler
 PICK_AND_PLACE_SRV_NAME: str = 'pick_and_place_card'
 POINT_TO_POSITION_SRV_NAME: str = 'point_to_position'
 VALIDATE_PICK_AND_PLACE_SRV_NAME: str = 'validate_pick_and_place_card'
+GO_HOME_SRV_NAME: str = 'go_home'
 
 @dataclass
 class TableCoordinates:
@@ -93,14 +94,11 @@ class RX200DealerClientNode(Node):
 
         # Upright home position as exact angles (in radians), recorded from simulated robot in 'Upright' pose from RViz in /joint_states
         self.home_joints = {
-            'waist':0.0,
-            'shoulder':-0.21168935298919678,
-            'elbow':0.2960582971572876,
-            'wrist_angle':0.8068739175796509,
-            'wrist_rotate':0.0,
-            'gripper':0.0076699042692780495,
-            'left_finger':0.019601261243224144,
-            'right_finger':-0.019601261243224144,
+            'waist': -0.006135923322290182,
+            'shoulder': -0.8713011145591736,
+            'elbow': 0.43411657214164734,
+            'wrist_angle': 1.0277671813964844,
+            'wrist_rotate': 0.004601942375302315,
         }
         self.home_pose = lambda: self.send_joint_pose(self.home_joints) # Updates for upright home position according to RViz coordinates
         self.step_delay = 0.5 # seconds to wait between steps
@@ -109,6 +107,7 @@ class RX200DealerClientNode(Node):
         self.create_service(PickAndPlaceCard, PICK_AND_PLACE_SRV_NAME, self.handle_pick_and_place_card)
         self.create_service(ValidatePickAndPlaceCard, VALIDATE_PICK_AND_PLACE_SRV_NAME, self.handle_validate_pick_and_place_card)
         self.create_service(PointToPosition, POINT_TO_POSITION_SRV_NAME, self.handle_point_to_position)
+        self.create_service(GoHome, GO_HOME_SRV_NAME, self.handle_go_home)
 
         # State variables
         self.step = 0 # Index of the next step in self.sequence
@@ -176,8 +175,30 @@ class RX200DealerClientNode(Node):
         return [
             ("home", self.home_pose),
             ("open gripper", lambda: self.send_gr_pose(True)),
+            ("point above table", self._table_coordinates_to_above_table_pose(coordinates)),
             ("point at position", self._table_coordinates_to_on_table_pose(coordinates)),
         ]
+
+    def handle_go_home(self, request, response):
+        # Reject requests while another operation is running.
+        if self._busy:
+            response.accepted = False
+            response.error = (
+                "Robot is busy executing another pick-and-place operation. "
+                "Please wait until it finishes."
+            )
+            self.get_logger().warning(response.error)
+            return response
+
+        self.step = 0
+        self._busy = True
+        self.sequence = self._camera_vantage_sequence()
+
+        response.accepted = True
+        response.error = ""
+
+        self._send_next()
+        return response
 
     # Service callback: rejects if busy or invalid, otherwise builds and starts the pick_and_place sequence
     def handle_pick_and_place_card(self, request, response):
@@ -278,24 +299,25 @@ class RX200DealerClientNode(Node):
             ("retreat from destination", self._table_coordinates_to_above_table_pose(end)),
         ]
 
-    def home_pose(self):
-        return self.send_ee_readable_pose(
-            x=0.0, y=0.0, z=0.6, pitch_degrees=-45.0
-        )
+    def _camera_vantage_sequence(self):
+        return [
+            ("home", self.home_pose),
+            ("release gripper", lambda: self.send_gr_pose(True)),
+        ]
 
     # Checks the pose, works out the yaw from the x and y. If anything is out of bounds it raises a ValueError and the function stops
     def _table_coordinates_to_on_table_pose(self, coords):
         self.validate_ee_readable_pose(
             x=coords.x,
             y=coords.y,
-            z=0.07,
+            z=0.02,
             pitch_degrees=90.0,
         )
         # Returns a move to be carried out later, the lambda goes into the sequence list and _send_next calls it later
         return lambda: self.send_ee_readable_pose(
             x=coords.x,
             y=coords.y,
-            z=0.07,
+            z=0.02,
             pitch_degrees=90.0,
         )
 
@@ -528,7 +550,8 @@ class RX200DealerClientNode(Node):
         req.group_name = self.arm_group
         req.allowed_planning_time = 10.0
         req.num_planning_attempts = 3
-        req.max_velocity_scaling_factor = 0.05
+        req.max_velocity_scaling_factor = 0.3
+        req.max_acceleration_scaling_factor = 0.05
 
         # The position constraint, the tip 'ee_link' must end inside a 1cm sphere at the target
         pc = PositionConstraint()
@@ -545,17 +568,17 @@ class RX200DealerClientNode(Node):
         oc.header.frame_id = self.base_link
         oc.link_name = self.ee_link
         oc.orientation = p.pose.orientation
-        oc.absolute_x_axis_tolerance = 0.05
-        oc.absolute_y_axis_tolerance = 0.05
-        oc.absolute_z_axis_tolerance = 0.05
+        oc.absolute_x_axis_tolerance = 0.0005
+        oc.absolute_y_axis_tolerance = 0.0005
+        oc.absolute_z_axis_tolerance = 0.0005
         oc.weight = 1.0
 
         # Waist lock to ensure efficient trajectory i.e., not travelling the long way around 
         wc = JointConstraint()
         wc.joint_name = self.waist_joint
         wc.position = math.atan2(y , x)
-        wc.tolerance_above = 0.05
-        wc.tolerance_below = 0.05
+        wc.tolerance_above = 0.0005
+        wc.tolerance_below = 0.0005
         wc.weight = 1.0
 
         # All three constraints must hold
@@ -584,7 +607,7 @@ class RX200DealerClientNode(Node):
         # Up to 5mm more closed than the target, never more open
         jc = JointConstraint()
         jc.joint_name = self.gripper_joint  # left_finger
-        jc.position = 0.035 if open else 0.0238
+        jc.position = 0.045 if open else 0.0238
         jc.tolerance_above = 0.0
         jc.tolerance_below = 0.005
         jc.weight = 1.0
