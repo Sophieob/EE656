@@ -104,8 +104,7 @@ class RX200VisionNode(Node):
         self.get_logger().info(f"get clusters called for colour {colour}")
         samples = await self._sample_clusters()
         clusters: list[ClusterInfo] = self._average_clusters(samples)
-        self.get_logger().info(f"Averaged {len(clusters)} cluser(s) over {len(samples)} sample(s)")
-        # TODO: Do we need to do sampling like what is presented in interbotix_ws/src/interbotix_ros_toolboxes/interbotix_perception_toolbox/interbotix_perception_modules/interbotix_perception_modules/pointcloud.py
+        self.get_logger().info(f"Averaged {len(clusters)} cluster(s) over {len(samples)} sample(s)")
 
         if self.get_parameter("log_colours").value:
             self._log_colours(clusters)
@@ -226,7 +225,7 @@ class RX200VisionNode(Node):
         for i, cluster in enumerate(clusters):
             hue, sat, val = self._to_hsv(cluster.color)
             self.get_logger().info(
-                f"cluster {i} (camera frame x={cluster.position.x: .3f}, y={cluster.position.y: .3f})"
+                f"cluster {i} (camera frame x={cluster.position.x: .3f}, y={cluster.position.y: .3f}) "
                 f"h={hue:.3f} s={sat:.2f} v={val:.2f} ->{self._classify(cluster.color).name}"
             )
 
@@ -234,23 +233,6 @@ class RX200VisionNode(Node):
         if colour == Colour.UNKNOWN:
             raise NotImplementedError("Ask for a specific colour (red, yellow or blue)")
         return self._classify(rgb) == colour
-
-        # Not recommended to use RGB for colour matching as it is affected
-        # by shadowing. First convert to HSV
-
-        hue, _, _ = rgb_to_hsv(r, g, b)
-
-        match colour:
-            case Colour.BLUE:
-                return 0.55 < hue < 0.65
-            case Colour.YELLOW:
-                return 0.1 < hue < 0.15
-            case Colour.RED:
-                return hue < 0.025
-            case _:
-                raise NotImplementedError(f"No support yet for colour matching for colour {colour}")
-        
-        return False
 
     @staticmethod
     def _wait_for_service(client):
