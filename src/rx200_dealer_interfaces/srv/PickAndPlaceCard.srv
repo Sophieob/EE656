@@ -1,6 +1,7 @@
 # Request
 float32 start_x
 float32 start_y
+float32 start_roll_degrees
 float32 end_x
 float32 end_y
 ---

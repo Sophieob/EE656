@@ -29,6 +29,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/ValidatePickAndPlaceCard.srv"
   "srv/PointToPosition.srv"
   "srv/GetClusterCoordinates.srv"
+  "srv/GetClusterTopRotation.srv"
   "srv/GoHome.srv"
 )
 

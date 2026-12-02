@@ -1,0 +1,7 @@
+# Request
+uint8 colour_code # Codes are from the enum values in rx200_vision_node.py
+---
+# Response
+bool succeeded
+string error ""
+float64 rotation_degrees

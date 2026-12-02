@@ -13,9 +13,8 @@
   <exec_depend>interbotix_perception_modules</exec_depend>
   <exec_depend>realsense2_camera</exec_depend>
   <exec_depend>interbotix_xsarm_perception</exec_depend>
-
   <exec_depend>python3-tk</exec_depend>
-
+  <exec_depend>python3-opencv</exec_depend>
   
   <test_depend>ament_copyright</test_depend>
   <test_depend>ament_flake8</test_depend>
@@ -29,6 +28,8 @@
   <depend>quaternion_from_euler</depend>
   <depend>rx200_dealer_interfaces</depend>
   <depend>std_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>cv_bridge</depend>
 
   <export>
     <build_type>ament_python</build_type>

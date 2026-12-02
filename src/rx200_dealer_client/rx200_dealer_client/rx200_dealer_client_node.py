@@ -61,10 +61,10 @@ class RX200DealerClientNode(Node):
         self.declare_parameter("radius_min", 0.1)
 
         # Allowed Euler-angle ranges (degrees). These limit requested poses,
-        self.declare_parameter("roll_min_deg", -10.0)
-        self.declare_parameter("roll_max_deg", 10.0)
-        self.declare_parameter("pitch_min_deg", -90.0)
-        self.declare_parameter("pitch_max_deg", 90.0)
+        self.declare_parameter("roll_min_deg", -45.0)
+        self.declare_parameter("roll_max_deg", 45.0)
+        self.declare_parameter("pitch_min_deg", -180.0)
+        self.declare_parameter("pitch_max_deg", 180.0)
         self.declare_parameter("yaw_min_deg", -180.0)
         self.declare_parameter("yaw_max_deg", 180.0)
 
@@ -94,11 +94,11 @@ class RX200DealerClientNode(Node):
 
         # Upright home position as exact angles (in radians), recorded from simulated robot in 'Upright' pose from RViz in /joint_states
         self.home_joints = {
-            'waist': -0.006135923322290182,
-            'shoulder': -0.8713011145591736,
-            'elbow': 0.43411657214164734,
-            'wrist_angle': 1.0277671813964844,
-            'wrist_rotate': 0.004601942375302315,
+            'waist': -0.012271846644580364,
+            'shoulder': -1.2041749954223633,
+            'elbow': 0.9418642520904541,
+            'wrist_angle': 0.7516506314277649,
+            'wrist_rotate': -0.003067961661145091,
         }
         self.home_pose = lambda: self.send_joint_pose(self.home_joints) # Updates for upright home position according to RViz coordinates
         self.step_delay = 0.5 # seconds to wait between steps
@@ -176,7 +176,6 @@ class RX200DealerClientNode(Node):
             ("home", self.home_pose),
             ("open gripper", lambda: self.send_gr_pose(True)),
             ("point above table", self._table_coordinates_to_above_table_pose(coordinates)),
-            ("point at position", self._table_coordinates_to_on_table_pose(coordinates)),
         ]
 
     def handle_go_home(self, request, response):
@@ -218,7 +217,7 @@ class RX200DealerClientNode(Node):
         # Prepare and reserve the operation before starting movement.
         try:
             self.sequence = self._start_and_end_positions_to_sequence(
-                start_coords, end_coords
+                start_coords, end_coords, request.start_roll_degrees
             )
         except ValueError as exc:
             response.accepted = False
@@ -288,15 +287,17 @@ class RX200DealerClientNode(Node):
         return response
 
     # Steps for moving a card. Assumes the arm is already at 'start' with the gripper open 
-    def _start_and_end_positions_to_sequence(self, start: TableCoordinates, end: TableCoordinates):
+    def _start_and_end_positions_to_sequence(self, start: TableCoordinates, end: TableCoordinates, start_roll_degrees: float = 0.0, end_roll_degrees: float = 0.0):
         # Doesn't check whether the arm is actually at start as the CLI always points first
         return [
+            ("spin gripper", self._table_coordinates_to_above_table_pose(start, start_roll_degrees)),
+            ("descend to pickup", self._table_coordinates_to_on_table_pose(start, start_roll_degrees)),
             ("close gripper", lambda: self.send_gr_pose(False)),
             ("lift from pickup", self._table_coordinates_to_above_table_pose(start)),
-            ("above destination", self._table_coordinates_to_above_table_pose(end)),
-            ("descend to destination", self._table_coordinates_to_on_table_pose(end)),
+            ("above destination", self._table_coordinates_to_above_table_pose(end, end_roll_degrees)),
+            ("descend to destination", self._table_coordinates_to_on_table_pose(end, end_roll_degrees)),
             ("release gripper", lambda: self.send_gr_pose(True)),
-            ("retreat from destination", self._table_coordinates_to_above_table_pose(end)),
+            ("retreat from destination", self._table_coordinates_to_above_table_pose(end, end_roll_degrees)),
         ]
 
     def _camera_vantage_sequence(self):
@@ -306,34 +307,38 @@ class RX200DealerClientNode(Node):
         ]
 
     # Checks the pose, works out the yaw from the x and y. If anything is out of bounds it raises a ValueError and the function stops
-    def _table_coordinates_to_on_table_pose(self, coords):
+    def _table_coordinates_to_on_table_pose(self, coords, roll_degrees: float = 0.0):
         self.validate_ee_readable_pose(
             x=coords.x,
             y=coords.y,
             z=0.02,
-            pitch_degrees=90.0,
+            pitch_degrees=100.0,
+            roll_degrees=roll_degrees,
         )
         # Returns a move to be carried out later, the lambda goes into the sequence list and _send_next calls it later
         return lambda: self.send_ee_readable_pose(
             x=coords.x,
             y=coords.y,
             z=0.02,
-            pitch_degrees=90.0,
+            pitch_degrees=100.0,
+            roll_degrees=roll_degrees,
         )
 
     # Going from _on_table to _above_table changes the height and tilts the wrist because the two poses have different pitches
-    def _table_coordinates_to_above_table_pose(self, coords):
+    def _table_coordinates_to_above_table_pose(self, coords, roll_degrees: float = 0.0):
         self.validate_ee_readable_pose(
             x=coords.x,
             y=coords.y,
             z=0.3,
             pitch_degrees=45.0,
+            roll_degrees=roll_degrees,
         )
         return lambda: self.send_ee_readable_pose(
             x=coords.x,
             y=coords.y,
             z=0.3,
             pitch_degrees=45.0,
+            roll_degrees=roll_degrees,
         )
 
     # Send the next step of self.sequence or finish if there are none left
@@ -607,7 +612,7 @@ class RX200DealerClientNode(Node):
         # Up to 5mm more closed than the target, never more open
         jc = JointConstraint()
         jc.joint_name = self.gripper_joint  # left_finger
-        jc.position = 0.045 if open else 0.0238
+        jc.position = 0.045 if open else 0.032
         jc.tolerance_above = 0.0
         jc.tolerance_below = 0.005
         jc.weight = 1.0

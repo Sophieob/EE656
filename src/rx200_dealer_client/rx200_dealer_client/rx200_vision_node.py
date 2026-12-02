@@ -15,11 +15,24 @@ from tf_transformations import euler_from_quaternion
 from rclpy.time import Time
 from rclpy.duration import Duration
 from interbotix_common_modules import angle_manipulation
-from rx200_dealer_interfaces.srv import GetClusterCoordinates
+from rx200_dealer_interfaces.srv import GetClusterCoordinates, GetClusterTopRotation
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
+from cv_bridge import CvBridge
+from typing import Any
+from sensor_msgs.msg import Image
+import cv2
 
 GET_CLUSTER_COORDINATES_SRV_NAME: str = "get_cluster_coordinates"
+GET_CLUSTER_TOP_ROTATION_SRV_NAME: str = "get_cluster_top_rotation"
+RED_HSV0_LOW=numpy.array([0,90,50],dtype=numpy.uint8)
+RED_HSV0_HI=numpy.array([5,255,255],dtype=numpy.uint8)
+RED_HSV1_LOW=numpy.array([162,90,50],dtype=numpy.uint8)  # red wraps around the end of the hue range
+RED_HSV1_HI=numpy.array([179,255,255],dtype=numpy.uint8)
+BLUE_HSV_LOW=numpy.array([99,90,50],dtype=numpy.uint8)
+BLUE_HSV_HI=numpy.array([117,255,255],dtype=numpy.uint8)
+YELLOW_HSV_LOW=numpy.array([18,90,50],dtype=numpy.uint8)
+YELLOW_HSV_HI=numpy.array([27,255,255],dtype=numpy.uint8)
 
 class Colour(Enum):
     UNKNOWN = 0
@@ -43,6 +56,7 @@ class RX200VisionNode(Node):
     def __init__(self):
         super().__init__('rx200_vision')
         self.create_service(GetClusterCoordinates, GET_CLUSTER_COORDINATES_SRV_NAME, self.handle_get_cluster_coordinates)
+        self.create_service(GetClusterTopRotation, GET_CLUSTER_TOP_ROTATION_SRV_NAME, self.handle_get_cluster_top_rotation)
 
 
         # Colour classification
@@ -72,6 +86,13 @@ class RX200VisionNode(Node):
 
         self.tf_buffer = tf2_ros.Buffer()
         self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
+
+        self.bridge = CvBridge()
+        self.latest_img = None
+        self.create_subscription(Image, '/camera/camera/color/image_raw', self._get_image_cb, 1, callback_group=ReentrantCallbackGroup())
+
+    def _get_image_cb(self, msg: Image):
+        self.latest_img = msg
 
     async def _set_filter_params(self):
         # Based on the params we set in class
@@ -110,8 +131,69 @@ class RX200VisionNode(Node):
         response.succeeded = True
         return response
 
-    async def _get_clusters(self, reference_frame: str, colour: Colour) -> list[Position]:
-        self.get_logger().info(f"get clusters called for colour {colour}")
+    async def handle_get_cluster_top_rotation(self, request, response):
+        try:
+            colour = Colour(request.colour_code)
+            rotation = await self._get_cluster_top_rotation(colour)
+            response.rotation_degrees = rotation
+        except Exception as e:
+            response.succeeded = False
+            response.error = str(e)
+            return response
+
+        response.succeeded = True
+        return response
+
+    def _get_contours(self, colour: Colour) -> list[Any]:
+        if self.latest_img is None:
+            raise RuntimeError("No image cached, cant get OpenCV contours")
+
+        bgr = self.bridge.imgmsg_to_cv2(self.latest_img, desired_encoding='bgr8')
+        hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+
+        mask = None
+        match colour:
+            case Colour.RED:
+                mask0 = cv2.inRange(hsv, RED_HSV0_LOW, RED_HSV0_HI)
+                mask1 = cv2.inRange(hsv, RED_HSV1_LOW, RED_HSV1_HI)
+                mask = mask0 + mask1
+            case Colour.BLUE:
+                mask = cv2.inRange(hsv, BLUE_HSV_LOW, BLUE_HSV_HI)
+            case Colour.YELLOW:
+                mask = cv2.inRange(hsv, YELLOW_HSV_LOW, YELLOW_HSV_HI)
+            case _:
+                raise NotImplementedError(f"No support for getting masks for colour {colour}")
+
+        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        return contours
+
+    async def _get_cluster_top_rotation(self, colour: Colour) -> float:
+        contours = self._get_contours(colour)
+        if contours is None or len(contours) == 0:
+            raise RuntimeError(f"No contours found for colour {colour}, can't determine cluster orientation")
+        elif len(contours) > 1:
+            self.get_logger().warning(f"Found {len(contours)} contours. Using the largest contour to determine the orientation of the cluster")
+
+        largest_contour = max(contours, key=cv2.contourArea)
+        rect = cv2.minAreaRect(largest_contour)
+        (cx, cy), (width, height), angle = rect
+        if width < height:
+            true_angle = angle - 90
+        else:
+            true_angle = angle
+
+        # For any rotation that will make the gripper rotate unnecessary,
+        # translate the angle to a more efficent angle
+        if true_angle > 45:
+            true_angle = true_angle - 45
+        elif true_angle < -45:
+            true_angle = true_angle + 45
+
+        return true_angle
+
+
+    async def _get_cluster_infos(self, colour: Colour) -> list[ClusterInfo]:
+        # await self._set_filter_params() # TODO: Figure out if needed
         samples = await self._sample_clusters()
         clusters: list[ClusterInfo] = self._average_clusters(samples)
         self.get_logger().info(f"Averaged {len(clusters)} cluster(s) over {len(samples)} sample(s)")
@@ -125,10 +207,15 @@ class RX200VisionNode(Node):
             if self._matches_colour(colour, cluster.color):
                 filtered_clusters.append(cluster)
 
+        return filtered_clusters
+
+    async def _get_clusters(self, reference_frame: str, colour: Colour) -> list[Position]:
+        self.get_logger().info(f"get clusters called for colour {colour}")
+
+        filtered_clusters = await self._get_cluster_infos(colour)
         if len(filtered_clusters) == 0:
             self.get_logger().warning(f"No clusters found with the colour {colour}")
             return []
-
         cluster_frame = filtered_clusters[0].frame_id
 
         try:
