@@ -57,6 +57,12 @@ class RX200DealerClientNode(Node):
         # Motion safety and timing parameters: radius_max and radius_min limit define the
         # safe workspace box (in meters), roll, pitch and yaw limits defne the allowed
         # orientations (in degrees) and the stop_delay is the pause between steps
+
+        self.declare_parameter("on_table_z", 0.02)
+        self.declare_parameter("cube_size", 0.025)
+        self.declare_parameter("place_clearance", 0.005)
+        self.declare_parameter("max_stack_level", 2) # 3 cubes: levels 0, 1, 2
+
         self.declare_parameter("radius_max", 1)
         self.declare_parameter("radius_min", 0.1)
 
@@ -217,7 +223,7 @@ class RX200DealerClientNode(Node):
         # Prepare and reserve the operation before starting movement.
         try:
             self.sequence = self._start_and_end_positions_to_sequence(
-                start_coords, end_coords, request.start_roll_degrees
+                start_coords, end_coords, request.start_roll_degrees, level=request.level
             )
         except ValueError as exc:
             response.accepted = False
@@ -287,7 +293,13 @@ class RX200DealerClientNode(Node):
         return response
 
     # Steps for moving a card. Assumes the arm is already at 'start' with the gripper open 
-    def _start_and_end_positions_to_sequence(self, start: TableCoordinates, end: TableCoordinates, start_roll_degrees: float = 0.0, end_roll_degrees: float = 0.0):
+    def _start_and_end_positions_to_sequence(self, start, end, start_roll_degrees=0.0, end_roll_degrees=0.0, level=0):
+        max_level= int(self.get_parameter("max_stack_level").value)
+        if not 0 <= level <= max_level:
+            raise ValueError(f"Stack level {level} is outside 0-{max_level}")
+        place_z = self._limit("on_table_z") + level * self._limit("cube_size")
+        if level > 0:
+            place_z += self._limit("place_clearance")
         # Doesn't check whether the arm is actually at start as the CLI always points first
         return [
             ("spin gripper", self._table_coordinates_to_above_table_pose(start, start_roll_degrees)),
@@ -295,7 +307,7 @@ class RX200DealerClientNode(Node):
             ("close gripper", lambda: self.send_gr_pose(False)),
             ("lift from pickup", self._table_coordinates_to_above_table_pose(start)),
             ("above destination", self._table_coordinates_to_above_table_pose(end, end_roll_degrees)),
-            ("descend to destination", self._table_coordinates_to_on_table_pose(end, end_roll_degrees)),
+            (f"descend to destination (level {level})", self._table_coordinates_to_on_table_pose(end, end_roll_degrees, z=place_z)),
             ("release gripper", lambda: self.send_gr_pose(True)),
             ("retreat from destination", self._table_coordinates_to_above_table_pose(end, end_roll_degrees)),
         ]
@@ -307,21 +319,23 @@ class RX200DealerClientNode(Node):
         ]
 
     # Checks the pose, works out the yaw from the x and y. If anything is out of bounds it raises a ValueError and the function stops
-    def _table_coordinates_to_on_table_pose(self, coords, roll_degrees: float = 0.0):
+    def _table_coordinates_to_on_table_pose(self, coords,roll_degrees: float = 0.0, z=None):
+        if z is None:
+            z = self._limit("on_table_z")
         self.validate_ee_readable_pose(
             x=coords.x,
             y=coords.y,
-            z=0.02,
+            z=z,
             pitch_degrees=100.0,
-            roll_degrees=roll_degrees,
+            roll_degrees=roll_degrees
         )
         # Returns a move to be carried out later, the lambda goes into the sequence list and _send_next calls it later
         return lambda: self.send_ee_readable_pose(
             x=coords.x,
             y=coords.y,
-            z=0.02,
+            z=z,
             pitch_degrees=100.0,
-            roll_degrees=roll_degrees,
+            roll_degrees=roll_degrees
         )
 
     # Going from _on_table to _above_table changes the height and tilts the wrist because the two poses have different pitches
