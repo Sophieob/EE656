@@ -58,8 +58,8 @@ class RX200DealerClientNode(Node):
         # safe workspace box (in meters), roll, pitch and yaw limits defne the allowed
         # orientations (in degrees) and the stop_delay is the pause between steps
 
-        self.declare_parameter("on_table_z", 0.02)
-        self.declare_parameter("cube_size", 0.025)
+        self.declare_parameter("on_table_z", 0.01)
+        self.declare_parameter("cube_size", 0.04)
         self.declare_parameter("place_clearance", 0.005)
         self.declare_parameter("max_stack_level", 2) # 3 cubes: levels 0, 1, 2
 
@@ -326,7 +326,7 @@ class RX200DealerClientNode(Node):
             x=coords.x,
             y=coords.y,
             z=z,
-            pitch_degrees=100.0,
+            pitch_degrees=90.0,
             roll_degrees=roll_degrees
         )
         # Returns a move to be carried out later, the lambda goes into the sequence list and _send_next calls it later
@@ -334,7 +334,7 @@ class RX200DealerClientNode(Node):
             x=coords.x,
             y=coords.y,
             z=z,
-            pitch_degrees=100.0,
+            pitch_degrees=90.0,
             roll_degrees=roll_degrees
         )
 
@@ -343,15 +343,15 @@ class RX200DealerClientNode(Node):
         self.validate_ee_readable_pose(
             x=coords.x,
             y=coords.y,
-            z=0.3,
-            pitch_degrees=45.0,
+            z=0.12,
+            pitch_degrees=90.0,
             roll_degrees=roll_degrees,
         )
         return lambda: self.send_ee_readable_pose(
             x=coords.x,
             y=coords.y,
-            z=0.3,
-            pitch_degrees=45.0,
+            z=0.12,
+            pitch_degrees=90.0,
             roll_degrees=roll_degrees,
         )
 

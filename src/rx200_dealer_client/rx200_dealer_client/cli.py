@@ -1,3 +1,4 @@
+import math
 import argparse
 import re
 import sys
@@ -161,6 +162,12 @@ def parse_coordinates(arg):
 
     return TableCoordinates(x, y)
 
+GRASP_OFFSET = 0.015
+
+def push_out(coords: TableCoordinates, offset: float = GRASP_OFFSET) -> TableCoordinates:
+    distance = math.hypot(coords.x, coords.y)
+    scale = (distance + offset) / distance
+    return TableCoordinates(coords.x * scale, coords.y * scale)
 
 def deal(srv_client, start_coords: TableCoordinates, end_coords: TableCoordinates):
     colour = Colour.YELLOW
@@ -180,10 +187,13 @@ def deal(srv_client, start_coords: TableCoordinates, end_coords: TableCoordinate
     print("sleeping")
     time.sleep(10)
     rotation = srv_client.get_block_top_rotation(colour)
+    # Remeasure frm abve
+    # closer = srv_client.get_block_coordinates(colour)
+    # if closer:
+        # print(f"Refined position: {coordinates[0]} -> {closer[0]}")
+        # coordinates = closer '''
     end_coords = TableCoordinates(x=-0.1, y=0.2)
-    srv_client.pick_and_place(coordinates[0], end_coords, rotation)
-
-
+    srv_client.pick_and_place(push_out(coordinates[0]), end_coords, rotation)
 
 def build_parser():
     parser = argparse.ArgumentParser(prog='cli', description='Control the RX200 card dealer')
