@@ -4,6 +4,7 @@ float32 start_y
 float32 start_roll_degrees
 float32 end_x
 float32 end_y
+uint8 level 0
 ---
 # Response
 bool accepted

@@ -3,7 +3,7 @@
   <joint name="camera_mount_joint" type="fixed">
     <parent link="rx200/wrist_link" />
     <child link="camera_link" />
-    <origin xyz="0.08 0.02 0.098" rpy="0 0.785 0" />
+    <origin xyz="0.04 0.023 0.099" rpy="0 0.785398163 0" />
   </joint>
   <link name="camera_link">
     <visual><geometry><box size="0.02 0.099 0.023" /></geometry></visual>
