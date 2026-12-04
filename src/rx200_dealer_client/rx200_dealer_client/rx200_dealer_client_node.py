@@ -69,8 +69,8 @@ class RX200DealerClientNode(Node):
         self.declare_parameter("radius_min", 0.1)
 
         # Allowed Euler-angle ranges (degrees). These limit requested poses,
-        self.declare_parameter("roll_min_deg", -45.0)
-        self.declare_parameter("roll_max_deg", 45.0)
+        self.declare_parameter("roll_min_deg", -180.0)
+        self.declare_parameter("roll_max_deg", 180.0)
         self.declare_parameter("pitch_min_deg", -180.0)
         self.declare_parameter("pitch_max_deg", 180.0)
         self.declare_parameter("yaw_min_deg", -180.0)
@@ -102,11 +102,11 @@ class RX200DealerClientNode(Node):
 
         # Upright home position as exact angles (in radians), recorded from simulated robot in 'Upright' pose from RViz in /joint_states
         self.home_joints = {
-            'waist': -0.012271846644580364,
-            'shoulder': -1.2041749954223633,
-            'elbow': 0.9418642520904541,
-            'wrist_angle': 0.7516506314277649,
-            'wrist_rotate': -0.003067961661145091,
+            'waist': -0.004601942375302315,
+            'shoulder': -0.09050486981868744,
+            'elbow': -0.7746603488922119,
+            'wrist_angle': 1.7625439167022705,
+            'wrist_rotate': 0.0,
         }
         self.home_pose = lambda: self.send_joint_pose(self.home_joints) # Updates for upright home position according to RViz coordinates
         self.step_delay = 0.5 # seconds to wait between steps

@@ -162,7 +162,7 @@ def parse_coordinates(arg):
 
     return TableCoordinates(x, y)
 
-GRASP_OFFSET = 0.0
+GRASP_OFFSET = 0.03
 
 def push_out(coords: TableCoordinates, offset: float = GRASP_OFFSET) -> TableCoordinates:
     distance = math.hypot(coords.x, coords.y)
@@ -170,7 +170,7 @@ def push_out(coords: TableCoordinates, offset: float = GRASP_OFFSET) -> TableCoo
     return TableCoordinates(coords.x * scale, coords.y * scale)
 
 def deal(srv_client, start_coords: TableCoordinates, end_coords: TableCoordinates):
-    colour = Colour.YELLOW
+    colour = Colour.BLUE
     coordinates = srv_client.get_block_coordinates(colour)
 
     try:
@@ -185,12 +185,18 @@ def deal(srv_client, start_coords: TableCoordinates, end_coords: TableCoordinate
 
     z_reduce_factor = 0.0
     initial_coordinates = coordinates[0]
+    # srv_client.point_to_position(coordinates[0], True, z_reduce_factor)
     srv_client.point_to_position(coordinates[0], True, z_reduce_factor)
-    while z_reduce_factor < (ABOVE_TABLE_Z - ON_TABLE_Z):
-        time.sleep(10)
-        z_reduce_factor += 0.05
-        srv_client.point_to_position(coordinates[0], False, z_reduce_factor)
-        tmp_coords = srv_client.get_block_coordinates(colour)[0]
+    # while z_reduce_factor < (ABOVE_TABLE_Z - ON_TABLE_Z):
+    #     time.sleep(10)
+    #     z_reduce_factor += 0.05
+    #     srv_client.point_to_position(coordinates[0], False, z_reduce_factor)
+    #     tmp_coords = srv_client.get_block_coordinates(colour)
+    #     if len(tmp_coords) == 0:
+    #         z_reduce_factor -= 0.05
+    #         srv_client.point_to_position(coordinates[0], False, z_reduce_factor - z_reduce_factor)
+    #         continue
+    #     coordinates = tmp_coords
         # if abs(tmp_coords.x - initial_coordinates.x) < 0.01 and abs(tmp_coords.y - initial_coordinates.y) < 0.01:
         #     coordinates[0] = tmp_coords
         # else:
@@ -231,7 +237,7 @@ def main(args=None):
     exit_code = 0
     try:
         srv_client = ServicesClient(node)
-        srv_client.go_home()
+        # srv_client.go_home()
         if parsed.command == 'deal':
             deal(srv_client, parsed.start, parsed.end)
     except KeyboardInterrupt:

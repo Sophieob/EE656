@@ -177,17 +177,14 @@ class RX200VisionNode(Node):
         largest_contour = max(contours, key=cv2.contourArea)
         rect = cv2.minAreaRect(largest_contour)
         (cx, cy), (width, height), angle = rect
-        if width < height:
-            true_angle = angle - 90
-        else:
-            true_angle = angle
+        true_angle = ((angle + 45.0) % 90.0) - 45.0 # Eeee... I think this hsould work
 
         # For any rotation that will make the gripper rotate unnecessary,
         # translate the angle to a more efficent angle
-        if true_angle > 45:
-            true_angle = true_angle - 45
-        elif true_angle < -45:
-            true_angle = true_angle + 45
+        # if true_angle > 45:
+        #     true_angle = true_angle - 90
+        # elif true_angle < -45:
+        #     true_angle = true_angle + 90
 
         return true_angle
 
