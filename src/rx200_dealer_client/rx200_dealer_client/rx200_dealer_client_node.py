@@ -27,6 +27,8 @@ PICK_AND_PLACE_SRV_NAME: str = 'pick_and_place_card'
 POINT_TO_POSITION_SRV_NAME: str = 'point_to_position'
 VALIDATE_PICK_AND_PLACE_SRV_NAME: str = 'validate_pick_and_place_card'
 GO_HOME_SRV_NAME: str = 'go_home'
+ABOVE_TABLE_Z: float = 0.12
+ON_TABLE_Z: float = 0.01
 
 @dataclass
 class TableCoordinates:
@@ -58,7 +60,7 @@ class RX200DealerClientNode(Node):
         # safe workspace box (in meters), roll, pitch and yaw limits defne the allowed
         # orientations (in degrees) and the stop_delay is the pause between steps
 
-        self.declare_parameter("on_table_z", 0.01)
+        self.declare_parameter("on_table_z", ON_TABLE_Z)
         self.declare_parameter("cube_size", 0.04)
         self.declare_parameter("place_clearance", 0.005)
         self.declare_parameter("max_stack_level", 2) # 3 cubes: levels 0, 1, 2
@@ -177,12 +179,17 @@ class RX200DealerClientNode(Node):
                 )
 
     # Steps for pointing: Goes home, opens the gripper, lowers to grasp heigh over (x , y) position as entered by the user. The user then places the block between the open gripper
-    def _point_sequence(self, coordinates: TableCoordinates):
-        return [
-            ("home", self.home_pose),
+    def _point_sequence(self, coordinates: TableCoordinates, start_from_home: bool, reduce_z_factor: float):
+        sequence = []
+        if start_from_home:
+            sequence.append(("home", self.home_pose))
+
+        sequence.extend([
             ("open gripper", lambda: self.send_gr_pose(True)),
-            ("point above table", self._table_coordinates_to_above_table_pose(coordinates)),
-        ]
+            ("point above table", self._table_coordinates_to_above_table_pose(coordinates, reduce_z_factor=reduce_z_factor)),
+        ])
+
+        return sequence
 
     def handle_go_home(self, request, response):
         # Reject requests while another operation is running.
@@ -275,7 +282,7 @@ class RX200DealerClientNode(Node):
 
         self.get_logger().info(f"Pointing at {coords}")
         try:
-            self.sequence = self._point_sequence(coords)
+            self.sequence = self._point_sequence(coords, request.start_from_home, request.reduce_z_factor)
         except ValueError as exc:
             response.accepted = False
             response.error = str(exc)
@@ -302,14 +309,14 @@ class RX200DealerClientNode(Node):
             place_z += self._limit("place_clearance")
         # Doesn't check whether the arm is actually at start as the CLI always points first
         return [
-            ("spin gripper", self._table_coordinates_to_above_table_pose(start, start_roll_degrees)),
-            ("descend to pickup", self._table_coordinates_to_on_table_pose(start, start_roll_degrees)),
+            ("spin gripper", self._table_coordinates_to_above_table_pose(start, roll_degrees=start_roll_degrees)),
+            ("descend to pickup", self._table_coordinates_to_on_table_pose(start, roll_degrees=start_roll_degrees)),
             ("close gripper", lambda: self.send_gr_pose(False)),
             ("lift from pickup", self._table_coordinates_to_above_table_pose(start)),
-            ("above destination", self._table_coordinates_to_above_table_pose(end, end_roll_degrees)),
-            (f"descend to destination (level {level})", self._table_coordinates_to_on_table_pose(end, end_roll_degrees, z=place_z)),
+            ("above destination", self._table_coordinates_to_above_table_pose(end, roll_degrees=end_roll_degrees)),
+            (f"descend to destination (level {level})", self._table_coordinates_to_on_table_pose(end, roll_degrees=end_roll_degrees, z=place_z)),
             ("release gripper", lambda: self.send_gr_pose(True)),
-            ("retreat from destination", self._table_coordinates_to_above_table_pose(end, end_roll_degrees)),
+            ("retreat from destination", self._table_coordinates_to_above_table_pose(end, roll_degrees=end_roll_degrees)),
         ]
 
     def _camera_vantage_sequence(self):
@@ -339,18 +346,22 @@ class RX200DealerClientNode(Node):
         )
 
     # Going from _on_table to _above_table changes the height and tilts the wrist because the two poses have different pitches
-    def _table_coordinates_to_above_table_pose(self, coords, roll_degrees: float = 0.0):
+    def _table_coordinates_to_above_table_pose(self, coords, roll_degrees: float = 0.0, reduce_z_factor: float = 0.0):
+        z = 0.12 - reduce_z_factor
+        if z < self._limit("on_table_z"):
+            self.get_logger().warning(f"The reduce_z_factor reduced z = {z} to less than on_table_z limit. Using the on_table_z limit")
+            z = self._limit("on_table_z")
         self.validate_ee_readable_pose(
             x=coords.x,
             y=coords.y,
-            z=0.12,
+            z=z,
             pitch_degrees=90.0,
             roll_degrees=roll_degrees,
         )
         return lambda: self.send_ee_readable_pose(
             x=coords.x,
             y=coords.y,
-            z=0.12,
+            z=z,
             pitch_degrees=90.0,
             roll_degrees=roll_degrees,
         )

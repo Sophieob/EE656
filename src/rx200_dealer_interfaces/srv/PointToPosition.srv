@@ -1,5 +1,7 @@
 float32 position_x
 float32 position_y
+bool start_from_home
+float32 reduce_z_factor
 ---
 bool accepted
 string error

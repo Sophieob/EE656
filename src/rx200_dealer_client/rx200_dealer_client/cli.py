@@ -6,7 +6,7 @@ import rclpy
 from rclpy.node import Node
 from rclpy.utilities import remove_ros_args
 from rx200_dealer_interfaces.srv import GetClusterCoordinates, PickAndPlaceCard, PointToPosition, ValidatePickAndPlaceCard, GoHome, GetClusterTopRotation
-from rx200_dealer_client.rx200_dealer_client_node import PICK_AND_PLACE_SRV_NAME, POINT_TO_POSITION_SRV_NAME, VALIDATE_PICK_AND_PLACE_SRV_NAME, GO_HOME_SRV_NAME, TableCoordinates
+from rx200_dealer_client.rx200_dealer_client_node import PICK_AND_PLACE_SRV_NAME, POINT_TO_POSITION_SRV_NAME, VALIDATE_PICK_AND_PLACE_SRV_NAME, GO_HOME_SRV_NAME, TableCoordinates, ABOVE_TABLE_Z, ON_TABLE_Z
 from rx200_dealer_client.rx200_vision_node import Colour, GET_CLUSTER_COORDINATES_SRV_NAME, GET_CLUSTER_TOP_ROTATION_SRV_NAME
 import time
 
@@ -87,8 +87,8 @@ class ServicesClient:
             else:
                 raise ValueError(f'Rejected: {response.error}')
 
-    def point_to_position(self, coords: TableCoordinates):
-        request = PointToPosition.Request(position_x=coords.x, position_y=coords.y)
+    def point_to_position(self, coords: TableCoordinates, start_from_home: bool, reduce_z_factor: float):
+        request = PointToPosition.Request(position_x=coords.x, position_y=coords.y, start_from_home=start_from_home, reduce_z_factor=reduce_z_factor)
         future = self.point_to_position_client.call_async(request)
         rclpy.spin_until_future_complete(self.node, future, timeout_sec=SRV_TIMEOUT_SECS)
 
@@ -162,7 +162,7 @@ def parse_coordinates(arg):
 
     return TableCoordinates(x, y)
 
-GRASP_OFFSET = 0.015
+GRASP_OFFSET = 0.0
 
 def push_out(coords: TableCoordinates, offset: float = GRASP_OFFSET) -> TableCoordinates:
     distance = math.hypot(coords.x, coords.y)
@@ -183,7 +183,19 @@ def deal(srv_client, start_coords: TableCoordinates, end_coords: TableCoordinate
         print("Deal cancelled")
         return
 
-    srv_client.point_to_position(coordinates[0])
+    z_reduce_factor = 0.0
+    initial_coordinates = coordinates[0]
+    srv_client.point_to_position(coordinates[0], True, z_reduce_factor)
+    while z_reduce_factor < (ABOVE_TABLE_Z - ON_TABLE_Z):
+        time.sleep(10)
+        z_reduce_factor += 0.05
+        srv_client.point_to_position(coordinates[0], False, z_reduce_factor)
+        tmp_coords = srv_client.get_block_coordinates(colour)[0]
+        # if abs(tmp_coords.x - initial_coordinates.x) < 0.01 and abs(tmp_coords.y - initial_coordinates.y) < 0.01:
+        #     coordinates[0] = tmp_coords
+        # else:
+        #     print(f"Coordinates {tmp_coords} seem to be quite far from {initial_coordinates}, not commiting to them")
+
     print("sleeping")
     time.sleep(10)
     rotation = srv_client.get_block_top_rotation(colour)
