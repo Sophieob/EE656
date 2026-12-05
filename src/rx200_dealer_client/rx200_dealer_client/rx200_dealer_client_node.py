@@ -77,6 +77,10 @@ class RX200DealerClientNode(Node):
         self.declare_parameter("yaw_min_deg", -180.0)
         self.declare_parameter("yaw_max_deg", 180.0)
 
+        # Keep the gripper's orientation fixed while descending #TODO Cartesian movement instead?
+        # self.declare_parameter("keep_orientation_on_descent", True)
+        # self.declare_parameter("descent_orientation_tolerance", 0.05) # radians (~3 degrees)
+
         self.declare_parameter("step_delay", 0.5)
         self.declare_parameter("goal_timeout_sec", 30.0)
 
@@ -387,7 +391,8 @@ class RX200DealerClientNode(Node):
             y=coords.y,
             z=z,
             pitch_degrees=90.0,
-            roll_degrees=roll_degrees
+            roll_degrees=roll_degrees,
+           # keep_orientation=bool(self.get_parameter("keep_orientation_on_descent").value),
         )
 
     # Going from _on_table to _above_table changes the height and tilts the wrist because the two poses have different pitches
@@ -589,6 +594,7 @@ class RX200DealerClientNode(Node):
         self, x, y, z,
         roll_degrees=0.0,
         pitch_degrees=0.0,
+        # keep_orientation=False,
     ):
         """
         Define the end effector pose in human readable values. We use degrees instead
@@ -608,13 +614,15 @@ class RX200DealerClientNode(Node):
             math.radians(yaw_degrees),
         )
         return self._send_ee_pose(
-            x=x, y=y, z=z, qx=q[0], qy=q[1], qz=q[2], qw=q[3]
+            x=x, y=y, z=z, qx=q[0], qy=q[1], qz=q[2], qw=q[3],
+            # keep_orientation=keep_orientation,
         )
 
     # Builds and sends a MoveIt goal for the gripper tip
     def _send_ee_pose(
         self, x, y, z,
         qx=0.0, qy=0.0, qz=0.0, qw=1.0,
+        # keep_orientation=False,
     ):
         """
         The arguments accepted by this method are assumed to have been validated already
@@ -671,6 +679,19 @@ class RX200DealerClientNode(Node):
         gc.orientation_constraints = [oc]
         gc.joint_constraints = [wc]
         req.goal_constraints = [gc]
+
+        # Hold the gripper's orientation along the path when descending 
+        # if keep_orientation:
+        #     tol = self._limit("descent_orientation_tolerance")
+        #     path_oc = OrientationConstraint()
+        #     path_oc.header.frame_id = self.base_link
+        #     path_oc.link_name = self.ee_link
+        #     path_oc.orientation = p.pose.orientation
+        #     path_oc.absolute_x_axis_tolerance = tol
+        #     path_oc.absolute_y_axis_tolerance = tol
+        #     path_oc.absolute_z_axis_tolerance = tol
+        #     path_oc.weight = 1.0
+        #     req.path_constraints = Constraints(orientation_constraints=[path_oc])
 
         goal = MoveGroup.Goal()
         goal.request = req

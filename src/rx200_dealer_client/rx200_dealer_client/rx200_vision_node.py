@@ -1,4 +1,5 @@
 import math
+import statistics
 import time
 
 import rclpy
@@ -67,9 +68,16 @@ class RX200VisionNode(Node):
 
         # Averaging several point clouds
         self.declare_parameter("num_samples", 5)
-        self.declare_parameter("sample_period", 0.1)
+        self.declare_parameter("sample_period", 0.2)
         self.declare_parameter("match_tolerance", 0.02)
         self.declare_parameter("min_match_ratio", 0.6)
+        self.declare_parameter("outlier_tolerance", 0.08)
+
+        # Averagig the top-face orientation for the rotaton across several camera images
+        self.declare_parameter("rotation_samples", 3)
+        self.declare_parameter("rotation_sample_period", 0.07)
+        self.declare_parameter("rotation_outlier_deg", 8.0)
+        self.declare_parameter("min_contour_area", 150.0)
 
         self.set_params_client = self.create_client(
             FilterParams,
@@ -157,27 +165,58 @@ class RX200VisionNode(Node):
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         return contours
 
-    async def _get_cluster_top_rotation(self, colour: Colour) -> float:
+    def _single_rotation(self, colour: Colour):
+        # Top-face angle in degrees (-45, 45) from the latest image, or None if the cube isn't visible
         contours = self._get_contours(colour)
-        if contours is None or len(contours) == 0:
-            raise RuntimeError(f"No contours found for colour {colour}, can't determine cluster orientation")
-        elif len(contours) > 1:
-            self.get_logger().warning(f"Found {len(contours)} contours. Using the largest contour to determine the orientation of the cluster")
-
+        min_area = float(self.get_parameter("min_contour_area").value)
+        contours = [c for c in contours if cv2.contourArea(c) >= min_area]
+        if not contours:
+            return None
         largest_contour = max(contours, key=cv2.contourArea)
-        rect = cv2.minAreaRect(largest_contour)
-        (cx, cy), (width, height), angle = rect
-        true_angle = ((angle + 45.0) % 90.0) - 45.0 # Eeee... I think this hsould work
+        (cx, cy), (width, height), angle = cv2.minAreaRect(largest_contour)
+        # A square looks the same every 90 degrees so fold any angle into -45, 45 (smallest gripper turn)
+        return ((angle + 45.0) % 90.0) - 45.0 # Eeee... I think this hsould work
 
-        # For any rotation that will make the gripper rotate unnecessary,
-        # translate the angle to a more efficent angle
-        # if true_angle > 45:
-        #     true_angle = true_angle - 90
-        # elif true_angle < -45:
-        #     true_angle = true_angle + 90
+    async def _get_cluster_top_rotation(self, colour: Colour) -> float:
+        num = int(self.get_parameter("rotation_samples").value)
+        period = float(self.get_parameter("rotation_sample_period").value)
+        angles=[]
+        last_stamp = None
+        for i in range(num):
+            img = self.latest_img
+            stamp = None if img is None else (img.header.stamp.sec, img.header.stamp.nanosec)
+            if stamp is not None and stamp != last_stamp:
+                last_stamp = stamp
+                angle = self._single_rotation(colour)
+                if angle is not None:
+                    angles.append(angle)
+            if i < num - 1:
+                time.sleep(period)
 
-        return true_angle
+        if not angles:
+            raise RuntimeError(F"No contours found for colour {colour}, can't determine cluster orientation")
 
+        mean, used = self.average_square_angle(angles, float(self.get_parameter("rotation_outlier_deg").value))
+        self.get_logger().info(
+            f"Rotation for {colour.name}: {mean:.1f} deg from {len(used)}/{len(angles)} image(s) "
+            f"(range {min(used):.1f} to {max(used):.1f})"
+        )
+        return mean
+
+    @staticmethod
+    def average_square_angle(angles: list[float], outlier_deg: float):
+        # Average angles of a square which repeatts every 90 degrees 
+        def circ_mean(values):
+            s = sum(math.sin(math.radians(4 * a)) for a in values)
+            c = sum(math.cos(math.radians(4 * a)) for a in values)
+            return math.degrees(math.atan2(s, c)) / 4.0
+
+        def diff(a, b): # Find the smallest difference between the two angles
+            return abs(((a - b + 45.0) % 90.0) - 45.0)
+
+        first = circ_mean(angles)
+        used = [a for a in angles if diff(a, first) <= outlier_deg] or angles
+        return circ_mean(used), used
 
     async def _get_cluster_infos(self, colour: Colour) -> list[ClusterInfo]:
         #await self._set_filter_params() # TODO: Figure out if needed
@@ -270,8 +309,26 @@ class RX200VisionNode(Node):
                 self.get_logger().warning("Ignoring a cluster than only appeared n some samples (flicker)")
                 continue
 
+            # Position: drop samples far from the median (bad depth frames) then averaging the rest 
+            inliers = self.reject_position_outliers(matches, float(self.get_parameter("outlier_tolerance").value))
+
+            #Colour: classify every sample and keep the samples that agree with the majority
+            agreeing = self.majority_colour(inliers, self._classify)
+            if len(agreeing) < min_matches:
+                self.get_logger().warning(
+                    f"Ignoring a cluster: only {len(agreeing)} consistent sample(s), need {min_matches}")
+                continue
+            matches = agreeing
+
             n = len(matches)
-            avg = ClusterInfo()
+            centre = Position(sum(c.position.x for c in matches) / n, sum(c.position.y for c in matches) / n,
+                              sum(c.position.z for c in matches) / n)
+            spread_mm = 1000 * max(self._distance(c.position, centre) for c in matches)
+            self.get_logger().info(
+                f"Cluster at ({centre.x:.3f}, {centre.y:.3f}) "
+                f"camera frame: used {n}/{len(samples)} samples, spread {spread_mm:.1f} mm, "
+                f"colour {self._classify(matches[0].color).name}")
+            avg = ClusterInfo() 
             avg.frame_id = ref.frame_id
             avg.position.x = sum(c.position.x for c in matches) / n  
             avg.position.y = sum(c.position.y for c in matches) / n 
@@ -285,6 +342,29 @@ class RX200VisionNode(Node):
             avg.num_points = int(sum(c.num_points for c in matches) / n)
             averaged.append(avg)
         return averaged
+
+    @staticmethod
+    def reject_position_outliers(matches: list, tolerance: float) -> list:
+        # Keep samples within 'tolerance' metres of the per-axis median position
+        if len(matches) < 3:
+            return matches
+        med_x = statistics.median(c.position.x for c in matches)
+        med_y = statistics.median(c.position.y for c in matches)
+        med_z = statistics.median(c.position.z for c in matches)
+        kept = [c for c in matches
+                if math.sqrt((c.position.x - med_x) ** 2 + (c.position.y - med_y) ** 2 + (c.position.z - med_z) ** 2) <=tolerance]
+        return kept or matches
+
+    @staticmethod
+    def majority_colour(matches: list, classify) -> list:
+        # Classify each sample and return the sample which colour is the most commonly known colour
+        votes = {}
+        for c in matches:
+            votes.setdefault(classify(c.color), []).append(c)
+        known = {k: v for k, v in votes.items() if k != Colour.UNKNOWN}
+        if not known:
+            return matches # Nothing classified, leave it to the normal colour check
+        return max(known.values(), key=len) 
 
     @staticmethod
     def _to_hsv(rgb):
