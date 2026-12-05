@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from rx200_dealer_interfaces.srv import (
     GetClusterCoordinates,
+    GetClusterTopRotation,
     PickAndPlaceCard,
     GoHome,
 )
@@ -15,6 +16,8 @@ from std_msgs.msg import String
 from sensor_msgs.msg import Image as ROSImage
 from cv_bridge import CvBridge
 from PIL import Image, ImageTk
+from rx200_dealer_client.cli import push_out, GRASP_OFFSET
+from rx200_dealer_client.rx200_dealer_client_node import TableCoordinates
  
 COLORS = {
 "red": ("RED", "#e53935"),
@@ -25,6 +28,9 @@ COLORS = {
 class StackingGuiNode(Node):
     def __init__(self):
         super().__init__("stacking_gui")
+
+        # Metres to push each pick point away from the robot base (same default as cli.py)
+        self.declare_parameter("grasp_offset", GRASP_OFFSET)
  
         # Existing stacking-order publisher
         self.publisher = self.create_publisher(
@@ -35,6 +41,11 @@ class StackingGuiNode(Node):
         self.cluster_client = self.create_client(
             GetClusterCoordinates,
             "/get_cluster_coordinates"
+        )
+
+        # Vision service: top-face rotation of a cube, so the gripper can line up with it
+        self.rotation_client = self.create_client(
+            GetClusterTopRotation, "/get_cluster_top_rotation",
         )
 
         # Dealer service: request one pick-and-place operation.
@@ -635,11 +646,61 @@ class App:
         # Detection must have produced exactly one block.
         x, y, z = positions[0]
 
+        # Apply the same grasp offset as cli.py so that the gripper reaches the centre of the cube
+        offset = float(self.node.get_parameter("grasp_offset").value)
+        target = push_out(TableCoordinates(float(x), float(y)), offset)
+        self.node.get_logger().info(
+            f"{colour.upper()}: detected ({x:.3f}, {y:.3f}) -> grasping at "
+            f"({target.x:.3f}, {target.y:.3f}) with offset {offset * 100:.1f} cm"
+        )
+
+        self.stack_target = target
+        self.status.config(text=f"Measuring {colour.upper()} cube rotation...")
+
+        # As vision for the cube's rotation before picking it
+        colour_codes = {"RED": 1, "YELLOW": 2, "BLUE": 3}
+        if not self.node.rotation_client.service_is_ready():
+            self.node.get_logger().warning("Rotation service unavailable; picking with roll 0")
+            self.send_pick_request(0.0)
+            return
+        rotation_request = GetClusterTopRotation.Request()
+        rotation_request.colour_code = colour_codes[colour.upper()]
+        self.rotation_future = self.node.rotation_client.call_async(rotation_request)
+        self.root.after(100, self.check_rotation_result)
+    
+    def check_rotation_result(self):
+        # Wait for the rotation then send the pick request with it
+        if not self.rotation_future.done():
+            self.root.after(100, self.check_rotation_result)
+            return
+
+        colour = self.stack_sequence[self.stack_index]
+        roll = 0.0
+        try:
+            response = self.rotation_future.result()
+            if response is None or not response.succeeded:
+                raise RuntimeError(response.error if response else "no response")
+            roll = float(response.rotation_degrees)
+            self.node.get_logger().info(f"{colour.upper()}: rotating gripper by {roll:.1f} deg")
+        except Exception as error:
+            # Still try to pick 
+            self.node.get_logger().warning(
+                f"Could not measure {colour.upper()} rotation ({error}); picking with roll 0"
+            )
+
+        self.send_pick_request(roll)
+    
+    def send_pick_request(self, roll_degrees):
+        #Send the pick and place request for th current cube
+        
+        colour = self.stack_sequence[self.stack_index]
+        target = self.stack_target
+
         # The dealer service accepts X and Y, not Z.
         request = PickAndPlaceCard.Request()
-        request.start_x = float(x)
-        request.start_y = float(y)
-        request.start_roll_degrees = 0.0
+        request.start_x = float(target.x)
+        request.start_y = float(target.y)
+        request.start_roll_degrees = float(roll_degrees)
         request.end_x = float(self.stack_destination[0])
         request.end_y = float(self.stack_destination[1])
         request.level = self.stack_index

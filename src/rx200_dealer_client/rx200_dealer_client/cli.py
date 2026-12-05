@@ -227,7 +227,6 @@ def build_parser():
 
     return parser
 
-
 def main(args=None):
     # Parse before starting ROS so that bad input fails without waiting for services
     parsed = build_parser().parse_args(remove_ros_args(args if args is not None else sys.argv)[1:])
