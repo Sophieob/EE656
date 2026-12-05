@@ -126,5 +126,5 @@ def generate_launch_description():
         dealer_node,
         vision_node,
         perception_rviz,
-        # stacking_gui_node, #TODO
+        stacking_gui_node, #TODO
     ])

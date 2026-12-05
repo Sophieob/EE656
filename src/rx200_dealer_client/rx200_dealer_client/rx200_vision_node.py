@@ -97,20 +97,10 @@ class RX200VisionNode(Node):
     async def _set_filter_params(self):
         # Based on the params we set in class
         params = FilterParams.Request()
-        params.cluster_max_size = 1000
-        params.cluster_min_size = 50
-        params.cluster_tol = 0.02
-        params.plane_dist_thresh = 0.005
-        params.plane_max_iter = 100
-        params.ror_min_neighbors = 8
-        params.ror_radius_search = 0.01
-        params.voxel_leaf_size = 0.004
-        params.x_filter_max = 0.5
-        params.x_filter_min = -0.5
-        params.y_filter_max = 0.5
-        params.y_filter_min = -0.5
-        params.z_filter_max = 0.56
-        params.z_filter_min = 0.2
+        params.x_filter_max = 0.26
+        params.x_filter_min = -0.31
+        params.y_filter_max = 0.15
+        params.y_filter_min = -0.33
 
         await self.set_params_client.call_async(params)
 
@@ -190,7 +180,7 @@ class RX200VisionNode(Node):
 
 
     async def _get_cluster_infos(self, colour: Colour) -> list[ClusterInfo]:
-        # await self._set_filter_params() # TODO: Figure out if needed
+        #await self._set_filter_params() # TODO: Figure out if needed
         samples = await self._sample_clusters()
         clusters: list[ClusterInfo] = self._average_clusters(samples)
         self.get_logger().info(f"Averaged {len(clusters)} cluster(s) over {len(samples)} sample(s)")

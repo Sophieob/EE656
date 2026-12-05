@@ -9,6 +9,7 @@ from rx200_dealer_interfaces.srv import PickAndPlaceCard, PointToPosition, Valid
 import rclpy
 from rclpy.node import Node
 from rclpy.action import ActionClient
+from std_msgs.msg import String
 
 from moveit_msgs.action import MoveGroup
 from moveit_msgs.msg import (
@@ -117,6 +118,23 @@ class RX200DealerClientNode(Node):
         self.create_service(PointToPosition, POINT_TO_POSITION_SRV_NAME, self.handle_point_to_position)
         self.create_service(GoHome, GO_HOME_SRV_NAME, self.handle_go_home)
 
+        # Publish the dealer state for the remote GUI.
+        self._status_pub = self.create_publisher(
+            String,
+            '/rx200_dealer/status',
+            10
+        )
+
+        self._status = 'IDLE'
+        self._status_message = 'IDLE'
+
+        self._publish_status('IDLE')
+
+        self._status_timer = self.create_timer(
+            1.0,
+            self._republish_status
+        )
+        
         # State variables
         self.step = 0 # Index of the next step in self.sequence
         self.sequence = [] # List of steps for the current request
@@ -130,6 +148,24 @@ class RX200DealerClientNode(Node):
         self._server_wait_timer = self.create_timer(
             1.0, self._check_action_server
         )
+
+
+    def _publish_status(self, status, message=''):
+        self._status = status
+
+        msg = String()
+        msg.data = status if not message else f'{status}: {message}'
+        self._status_message = msg.data
+
+        self._status_pub.publish(msg)
+        self.get_logger().info(f'Dealer status: {msg.data}')
+
+
+    def _republish_status(self):
+        """Republish the latest status for subscribers that connect later."""
+        msg = String()
+        msg.data = self._status_message
+        self._status_pub.publish(msg)
 
     # Called once a second by the timer, when MoveIt is ready, it stops the timer and logs
     def _check_action_server(self):
@@ -243,6 +279,7 @@ class RX200DealerClientNode(Node):
             return response
         self.step = 0
         self._busy = True
+        self._publish_status('BUSY')
 
         self.get_logger().info(
             "New pick-and-place request accepted and being serviced."
@@ -316,7 +353,15 @@ class RX200DealerClientNode(Node):
             ("above destination", self._table_coordinates_to_above_table_pose(end, roll_degrees=end_roll_degrees)),
             (f"descend to destination (level {level})", self._table_coordinates_to_on_table_pose(end, roll_degrees=end_roll_degrees, z=place_z)),
             ("release gripper", lambda: self.send_gr_pose(True)),
-            ("retreat from destination", self._table_coordinates_to_above_table_pose(end, roll_degrees=end_roll_degrees)),
+            (
+                "retreat from destination",
+                self._table_coordinates_to_above_table_pose(
+                    end,
+                    roll_degrees=end_roll_degrees,
+                    height=0.17 if level == 2 else ABOVE_TABLE_Z,
+                ),
+            ),
+            ("return home", self.home_pose),
         ]
 
     def _camera_vantage_sequence(self):
@@ -346,8 +391,14 @@ class RX200DealerClientNode(Node):
         )
 
     # Going from _on_table to _above_table changes the height and tilts the wrist because the two poses have different pitches
-    def _table_coordinates_to_above_table_pose(self, coords, roll_degrees: float = 0.0, reduce_z_factor: float = 0.0):
-        z = 0.12 - reduce_z_factor
+    def _table_coordinates_to_above_table_pose(
+        self,
+        coords,
+        roll_degrees: float = 0.0,
+        reduce_z_factor: float = 0.0,
+        height: float = ABOVE_TABLE_Z,
+    ):
+        z = height - reduce_z_factor
         if z < self._limit("on_table_z"):
             self.get_logger().warning(f"The reduce_z_factor reduced z = {z} to less than on_table_z limit. Using the on_table_z limit")
             z = self._limit("on_table_z")
@@ -376,6 +427,7 @@ class RX200DealerClientNode(Node):
 
         if self.step >= len(self.sequence): # No steps left means the sequence is finished and it then frees the robot
             self._busy = False
+            self._publish_status('COMPLETED')
             self.get_logger().info("Sequence complete.")
             return
 
@@ -426,6 +478,7 @@ class RX200DealerClientNode(Node):
     def _enter_fault(self, reason):
         self._busy = False
         self._goal_active = False
+        self._publish_status('FAULT', reason)
         self.get_logger().fatal(f"FAULT: {reason}")
         self.get_logger().fatal(
             "Automatic sequence stopped. Assess the robot and use the lab-approved "
@@ -501,8 +554,9 @@ class RX200DealerClientNode(Node):
 
         if self.step >= len(self.sequence):
             self._busy = False
+            self._publish_status('COMPLETED')
             self.get_logger().info(
-                "Pick-and-place sequence completed." 
+                "Pick-and-place sequence completed."
                 "Robot is ready for another request."
             )
             return

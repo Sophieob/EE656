@@ -32,7 +32,8 @@ setup(
             'rx200_dealer=rx200_dealer_client.rx200_dealer_client_node:main',
             'rx200_vision=rx200_dealer_client.rx200_vision_node:main',
             'cli=rx200_dealer_client.cli:main',
-            'orientation_debug=rx200_dealer_client.orientation_debug:main'
+            'orientation_debug=rx200_dealer_client.orientation_debug:main',
+            'stacking_gui=rx200_dealer_client.stacking_gui:main'
         ],
     },
 )
