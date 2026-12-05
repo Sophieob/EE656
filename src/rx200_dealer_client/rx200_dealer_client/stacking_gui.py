@@ -3,9 +3,11 @@ from rx200_dealer_interfaces.srv import (
     GetClusterCoordinates,
     GetClusterTopRotation,
     PickAndPlaceCard,
+    PointToPosition,
     GoHome,
 )
 import json
+import math
 import threading
 import tkinter as tk
 from tkinter import messagebox
@@ -16,6 +18,7 @@ from std_msgs.msg import String
 from sensor_msgs.msg import Image as ROSImage
 from cv_bridge import CvBridge
 from PIL import Image, ImageTk
+
 from rx200_dealer_client.cli import push_out, GRASP_OFFSET
 from rx200_dealer_client.rx200_dealer_client_node import TableCoordinates
  
@@ -31,7 +34,12 @@ class StackingGuiNode(Node):
 
         # Metres to push each pick point away from the robot base (same default as cli.py)
         self.declare_parameter("grasp_offset", GRASP_OFFSET)
- 
+
+        # Retry logic: after each pick, look again from the home position and if the specified cube is still on the table, try again
+        self.declare_parameter("max_attempts", 3)
+        self.declare_parameter("stack_exclusion_radius", 0.06)
+        self.declare_parameter("verify_settle_secs", 1.5)
+
         # Existing stacking-order publisher
         self.publisher = self.create_publisher(
             String, "/ee656/stacking_order", 10
@@ -45,10 +53,21 @@ class StackingGuiNode(Node):
 
         # Vision service: top-face rotation of a cube, so the gripper can line up with it
         self.rotation_client = self.create_client(
-            GetClusterTopRotation, "/get_cluster_top_rotation",
+            GetClusterTopRotation, 
+            "/get_cluster_top_rotation",
         )
 
         # Dealer service: request one pick-and-place operation.
+        self.pick_client = self.create_client(
+            PickAndPlaceCard,
+            "/pick_and_place_card",
+        )
+
+        self.point_client = self.create_client(
+            PointToPosition,
+            "/point_to_position",
+        )
+
         self.pick_client = self.create_client(
             PickAndPlaceCard,
             "/pick_and_place_card",
@@ -617,6 +636,11 @@ class App:
         self.stack_sequence = list(self.order)
         self.stack_index = 0
 
+        # Retry tracking
+        self.stack_attempts = 1
+        self.attempt_counts = {}
+        self.last_positions = {c: self.detected_blocks[c][0] for c in ("BLUE", "YELLOW", "RED")}
+
         self.confirm_btn.config(state="disabled")
         self.detect_btn.config(state="disabled")
         self.home_btn.config(state="disabled")
@@ -642,9 +666,36 @@ class App:
 
         colour = self.stack_sequence[self.stack_index]
         positions = self.detected_blocks[colour.upper()]
+        max_attempts = int(self.node.get_parameter("max_attempts").value)
 
-        # Detection must have produced exactly one block.
-        x, y, z = positions[0]
+        # Locate this cube from home before picking it because previous attempt picking up may have moved the cube
+        self.status.config(
+            text=f"{colour.upper()}: attempt {self.stack_attempts}/{max_attempts} - locating cube ..."
+        )
+        self.detect_colour(colour, self.continue_stack_step)
+
+    def continue_stack_step(self, positions):
+        # Pick the cube using its new detected position
+        colour = self.stack_sequence[self.stack_index]
+
+        if positions is None:
+            self.stop_stacking(f"Vision request failed while locating the {colour.upper()} cube")
+            return
+
+        candidates = self.off_stack(positions)
+        if not candidates:
+            self.stop_stacking(
+                f"The {colour.upper()} cube could not be found on the table. \n"
+                "Check that it is in the camera view, then run DETECT BLOCKS again"
+            )
+            return
+
+        #If more than one block of this colour is seen, use the one nearest where it was last seen
+        last = self.last_positions.get(colour.upper())
+        if last is not None:
+            candidates.sort(key=lambda p: math.hypot(p[0] - last[0], p[1] - last[1]))
+        x, y, z = candidates[0]
+        self.last_positions[colour.upper()] = (x, y, z)
 
         # Apply the same grasp offset as cli.py so that the gripper reaches the centre of the cube
         offset = float(self.node.get_parameter("grasp_offset").value)
@@ -772,16 +823,101 @@ class App:
                 colour = self.stack_sequence[self.stack_index]
 
                 self.status.config(
-                    text=f"{colour.upper()} placed successfully."
+                    text=f"{colour.upper()} sequence finished - checking the cube was picked up"
                 )
 
-                self.stack_index += 1
+                # self.stack_index += 1
 
                 # Give the GUI a moment to update before the next request.
-                self.root.after(500, self.run_next_stack_step)
+                # self.root.after(500, self.run_next_stack_step)
+                settle_ms = int(1000 * float(self.node.get_parameter("verify_settle_secs").value))
+                self.root.after(settle_ms, lambda: self.detect_colour(colour, self.check_pick_result))
                 return
 
         self.root.after(100, self.check_stack_status)
+    
+    def check_pick_result(self, positions):
+        # After a pick, if the cube is gone from the table = success, still there = try again up to max_attempts
+        colour = self.stack_sequence[self.stack_index]
+        max_attempts = int(self.node.get_parameter("max_attempts").value)
+
+        if positions is None:
+            self.stop_stacking(f"Vision request failed while checking the {colour.upper()} pick")
+            return
+        
+        remaining = self.off_stack(positions)
+
+        if not remaining:
+            # Sucess, only now move up a stack level
+            self.attempt_counts[colour.upper()] = self.stack_attempts
+            self.node.get_logger().info(
+                f"{colour.upper()}: picked and places near {self.stack_attempts} attempt(s))")
+            self.status.config(
+                text=f"{colour.upper()} placed successfully "
+                f"(attempt {self.stack_attempts}/{max_attempts})"
+            )
+            self.stack_index += 1
+            self.stack_attempts = 1
+            if self.stack_index >= len(self.stack_sequence):
+                summary = ", ".join(f"{c}: {n}" for c, n in self.attempt_counts.items())
+                self.node.get_logger().info(f"Attempts per cube - {summary}")
+            self.root.after(500, self.run_next_stack_step)
+            return
+
+        x, y, _ = remaining[0]
+        self.node.get_logger().warning(
+            f"{colour.upper()}: still on the table at ({x:.3f}, {y:.3f}) after attempt "
+            f"{self.stack_attempts}/{max_attempts}")
+        
+        if self.stack_attempts >= max_attempts:
+            self.stop_stacking(
+                f"{colour.upper()} not picked up - retrying"
+                f"Check that it is upright, reachable and not touching another cube"
+            )
+            return
+
+        # Try the same cube again at a different stack level
+        self.stack_attempts += 1
+        self.status.config(
+            text=f"{colour.upper()} not picked up - retrying "
+            f"(attempt {self.stack_attempts}/{max_attempts})..."
+        )
+        self.root.after(500, self.run_next_stack_step)
+
+    def detect_colour(self, colour, on_done):
+        # ASk vision node for one colour without blocking the GUI
+        colour_codes = {"RED":1, "YELLOW": 2, "BLUE": 3}
+
+        if not self.node.cluster_client.service_is_ready():
+            on_done(None)
+            return
+        
+        request =GetClusterCoordinates.Request()
+        request.reference_frame = "rx200/base_link"
+        request.colour_code = colour_codes[colour.upper()]
+        future = self.node.cluster_client.call_async(request)
+
+        def check():
+            if not future.done():
+                self.root.after(100, check)
+                return
+            try:
+                response = future.result()
+                if response is None or not response.succeeded:
+                    raise RuntimeError(response.error if response else "no response")
+                on_done([(x, y, z) for x, y, z in zip (response.x, response.y, response.z)])
+            except Exception as error:
+                self.node.get_logger().error(f"Detection failed for {colour.upper()}: {error}")
+                on_done(None)
+            
+        self.root.after(100, check)
+
+    def off_stack(self, positions):
+        # Drop detections at the stack position, so the cube placed isn't counted as being still on the table
+
+        sx, sy = self.stack_destination
+        radius = float(self.node.get_parameter("stack_exclusion_radius").value)
+        return [p for p in positions if math.hypot(p[0] - sx, p[1] - sy) > radius]
 
     def stop_stacking(self, reason):
         """Stop the GUI sequence without submitting further movements."""
