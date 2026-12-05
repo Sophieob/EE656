@@ -5,13 +5,14 @@ import sys
 import rclpy
 from rclpy.node import Node
 from rclpy.utilities import remove_ros_args
-from rx200_dealer_interfaces.srv import GetClusterCoordinates, PickAndPlaceCard, PointToPosition, ValidatePickAndPlaceCard, GoHome, GetClusterTopRotation
-from rx200_dealer_client.rx200_dealer_client_node import PICK_AND_PLACE_SRV_NAME, POINT_TO_POSITION_SRV_NAME, VALIDATE_PICK_AND_PLACE_SRV_NAME, GO_HOME_SRV_NAME, TableCoordinates, ABOVE_TABLE_Z, ON_TABLE_Z
+from rx200_dealer_interfaces.srv import GetClusterCoordinates, PickAndPlaceCard, PointToPosition, ValidatePickAndPlaceCard, GoHome, GetClusterTopRotation, DragCard, IsDealerReady
+from rx200_dealer_client.rx200_dealer_client_node import PICK_AND_PLACE_SRV_NAME, POINT_TO_POSITION_SRV_NAME, VALIDATE_PICK_AND_PLACE_SRV_NAME, GO_HOME_SRV_NAME, DRAG_CARD_SRV_NAME, IS_DEALER_READY_SRV_NAME, TableCoordinates, ABOVE_TABLE_Z, ON_TABLE_Z
 from rx200_dealer_client.rx200_vision_node import Colour, GET_CLUSTER_COORDINATES_SRV_NAME, GET_CLUSTER_TOP_ROTATION_SRV_NAME
 import time
+from typing import Optional
 
 SRV_TIMEOUT_SECS = 10
-
+OPTIMAL_CUBE_DISTANCE = 0.07
 class ServicesClient:
     def __init__(self, node):
         self.node = node
@@ -23,6 +24,12 @@ class ServicesClient:
 
         self.validate_pick_and_place_client = node.create_client(ValidatePickAndPlaceCard, VALIDATE_PICK_AND_PLACE_SRV_NAME)
         self._wait_for_service(self.validate_pick_and_place_client)
+
+        self.drag_card_client = node.create_client(DragCard, DRAG_CARD_SRV_NAME)
+        self._wait_for_service(self.drag_card_client)
+
+        self.is_dealer_ready_client = node.create_client(IsDealerReady, IS_DEALER_READY_SRV_NAME)
+        self._wait_for_service(self.is_dealer_ready_client)
 
         self.get_cluster_coordinates_client = node.create_client(
             GetClusterCoordinates,
@@ -73,19 +80,52 @@ class ServicesClient:
         else:
             raise ValueError(f'Rejected: {response.error}')
 
-    def validate_pick_and_place(self, start_coords: TableCoordinates, end_coords: TableCoordinates):
-            request = ValidatePickAndPlaceCard.Request(start_x=start_coords.x, start_y=start_coords.y, end_x=end_coords.x, end_y=end_coords.y)
-            future = self.validate_pick_and_place_client.call_async(request)
+    def block_until_dealer_ready(self):
+        ready = False
+        while not ready:
+            future = self.is_dealer_ready_client.call_async(IsDealerReady.Request())
             rclpy.spin_until_future_complete(self.node, future, timeout_sec=SRV_TIMEOUT_SECS)
 
             if not future.done():
-                raise RuntimeError(f'No response from {VALIDATE_PICK_AND_PLACE_SRV_NAME} within {SRV_TIMEOUT_SECS}s')
+                raise RuntimeError(f'No response from {IS_DEALER_READY_SRV_NAME} within {SRV_TIMEOUT_SECS}s')
 
             response = future.result()
-            if response.accepted:
-                print(f'Validated: ({start_coords.x}, {start_coords.y}) -> ({end_coords.x}, {end_coords.y})')
-            else:
-                raise ValueError(f'Rejected: {response.error}')
+            ready = response.ready
+            print(".", end="")
+            time.sleep(0.5)
+
+    def drag_card(self, start_coords: TableCoordinates, end_coords: list[TableCoordinates]):
+        end_x: list[float] = []
+        end_y: list[float] = []
+        for cur_end in end_coords:
+            end_x.append(cur_end.x)
+            end_y.append(cur_end.y)
+        request = DragCard.Request(start_x=start_coords.x, start_y=start_coords.y, end_x=end_x, end_y=end_y, num_ends=len(end_coords))
+        future = self.drag_card_client.call_async(request)
+        rclpy.spin_until_future_complete(self.node, future, timeout_sec=SRV_TIMEOUT_SECS)
+
+        if not future.done():
+            raise RuntimeError(f'No response from {DRAG_CARD_SRV_NAME} within {SRV_TIMEOUT_SECS}s')
+
+        response = future.result()
+        if response.accepted:
+            print(f'Accepted: ({start_coords.x}, {start_coords.y}) -> ({end_coords})')
+        else:
+            raise ValueError(f'Rejected: {response.error}')
+
+    def validate_pick_and_place(self, start_coords: TableCoordinates, end_coords: TableCoordinates):
+        request = ValidatePickAndPlaceCard.Request(start_x=start_coords.x, start_y=start_coords.y, end_x=end_coords.x, end_y=end_coords.y)
+        future = self.validate_pick_and_place_client.call_async(request)
+        rclpy.spin_until_future_complete(self.node, future, timeout_sec=SRV_TIMEOUT_SECS)
+
+        if not future.done():
+            raise RuntimeError(f'No response from {VALIDATE_PICK_AND_PLACE_SRV_NAME} within {SRV_TIMEOUT_SECS}s')
+
+        response = future.result()
+        if response.accepted:
+            print(f'Validated: ({start_coords.x}, {start_coords.y}) -> ({end_coords.x}, {end_coords.y})')
+        else:
+            raise ValueError(f'Rejected: {response.error}')
 
     def point_to_position(self, coords: TableCoordinates, start_from_home: bool, reduce_z_factor: float):
         request = PointToPosition.Request(position_x=coords.x, position_y=coords.y, start_from_home=start_from_home, reduce_z_factor=reduce_z_factor)
@@ -115,7 +155,7 @@ class ServicesClient:
         else:
             raise ValueError(f'Rejected: {response.error}')
 
-    def get_block_coordinates(self, colour: Colour) -> list[TableCoordinates]:
+    def _get_block_coordinates(self, colour: Colour) -> list[TableCoordinates]:
         future = self.get_cluster_coordinates_client.call_async(
             GetClusterCoordinates.Request(
                 reference_frame = "rx200/base_link",
@@ -149,6 +189,37 @@ class ServicesClient:
         return response.rotation_degrees
 
 
+    def get_coords_and_tight_clusters(self, colour_to_pick: Colour) -> tuple[Optional[TableCoordinates], bool, list[tuple[Colour, float, TableCoordinates]]]:
+        clusters: list[tuple[Colour, TableCoordinates]] = []
+        ref_coords = None
+        distances: list[tuple[Colour, float, TableCoordinates]] = []
+        too_tight: bool = False
+        for cur_colour in Colour:
+            if cur_colour == Colour.UNKNOWN:
+                continue
+
+            cur_clusters = self._get_block_coordinates(cur_colour)
+            if cur_clusters is not None and len(cur_clusters) > 0:
+                clusters.append((cur_colour, cur_clusters[0]))
+                if cur_colour == colour_to_pick:
+                    ref_coords = cur_clusters[0]
+
+        if ref_coords is None:
+            print(f"Couldn't find clusters for the colour {colour_to_pick} to figure out how close it is to other clusters")
+            return (ref_coords, too_tight, distances)
+
+        # Get distances from all clusters to find out which ones are too close
+        for cur_colour, cur_coords in clusters:
+            if cur_colour == colour_to_pick:
+                continue
+
+            distance = ref_coords.get_distance(cur_coords)
+            if distance < OPTIMAL_CUBE_DISTANCE:
+                too_tight = True
+            distances.append((cur_colour, distance, cur_coords))
+
+        return (ref_coords, too_tight, distances)
+
 def parse_coordinates(arg):
     position = arg.strip()
     x_y_str = position.split(',')
@@ -169,12 +240,27 @@ def push_out(coords: TableCoordinates, offset: float = GRASP_OFFSET) -> TableCoo
     scale = (distance + offset) / distance
     return TableCoordinates(coords.x * scale, coords.y * scale)
 
+
+def make_coord_optimal(srv_client, colour: Colour) -> TableCoordinates:
+    (coordinates, too_tight, other_clusters) = srv_client.get_coords_and_tight_clusters(colour)
+    num_movements = 0;
+    while too_tight and num_movements < 4:
+        num_movements += 1
+        ends: list[TableCoordinates] = [push_out(cur_other[2]) for cur_other in other_clusters if cur_other[1] < OPTIMAL_CUBE_DISTANCE]
+        srv_client.drag_card(push_out(coordinates), ends)
+        srv_client.block_until_dealer_ready()
+        (coordinates, too_tight, other_clusters) = srv_client.get_coords_and_tight_clusters(colour)
+
+    print("Coords now optimal")
+    return coordinates
+
+
 def deal(srv_client, start_coords: TableCoordinates, end_coords: TableCoordinates):
-    colour = Colour.BLUE
-    coordinates = srv_client.get_block_coordinates(colour)
+    colour = Colour.YELLOW
+    coordinates = make_coord_optimal(srv_client, colour)
 
     try:
-        answer = input(f"Press enter to proceed to {coordinates[0]}: ")
+        answer = input(f"Press enter to proceed to {coordinates}: ")
     except EOFError:
         answer = 'c'
     except IndexError:
@@ -184,34 +270,34 @@ def deal(srv_client, start_coords: TableCoordinates, end_coords: TableCoordinate
         return
 
     z_reduce_factor = 0.0
-    initial_coordinates = coordinates[0]
-    # srv_client.point_to_position(coordinates[0], True, z_reduce_factor)
-    srv_client.point_to_position(coordinates[0], True, z_reduce_factor)
+    initial_coordinates = coordinates
+    # srv_client.point_to_position(coordinates, True, z_reduce_factor)
+    srv_client.point_to_position(coordinates, True, z_reduce_factor)
     # while z_reduce_factor < (ABOVE_TABLE_Z - ON_TABLE_Z):
     #     time.sleep(10)
     #     z_reduce_factor += 0.05
-    #     srv_client.point_to_position(coordinates[0], False, z_reduce_factor)
+    #     srv_client.point_to_position(coordinates, False, z_reduce_factor)
     #     tmp_coords = srv_client.get_block_coordinates(colour)
     #     if len(tmp_coords) == 0:
     #         z_reduce_factor -= 0.05
-    #         srv_client.point_to_position(coordinates[0], False, z_reduce_factor - z_reduce_factor)
+    #         srv_client.point_to_position(coordinates, False, z_reduce_factor - z_reduce_factor)
     #         continue
     #     coordinates = tmp_coords
         # if abs(tmp_coords.x - initial_coordinates.x) < 0.01 and abs(tmp_coords.y - initial_coordinates.y) < 0.01:
-        #     coordinates[0] = tmp_coords
+        #     coordinates = tmp_coords
         # else:
         #     print(f"Coordinates {tmp_coords} seem to be quite far from {initial_coordinates}, not commiting to them")
 
     print("sleeping")
-    time.sleep(10)
+    srv_client.block_until_dealer_ready()
     rotation = srv_client.get_block_top_rotation(colour)
     # Remeasure frm abve
     # closer = srv_client.get_block_coordinates(colour)
     # if closer:
-        # print(f"Refined position: {coordinates[0]} -> {closer[0]}")
+        # print(f"Refined position: {coordinates} -> {closer[0]}")
         # coordinates = closer '''
     end_coords = TableCoordinates(x=-0.1, y=0.2)
-    srv_client.pick_and_place(push_out(coordinates[0]), end_coords, rotation)
+    srv_client.pick_and_place(push_out(coordinates), end_coords, rotation)
 
 def build_parser():
     parser = argparse.ArgumentParser(prog='cli', description='Control the RX200 card dealer')

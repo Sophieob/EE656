@@ -3,8 +3,8 @@
 import math
 import time
 from dataclasses import dataclass
-from enum import Enum
-from rx200_dealer_interfaces.srv import PickAndPlaceCard, PointToPosition, ValidatePickAndPlaceCard, GoHome
+from typing import Optional
+from rx200_dealer_interfaces.srv import PickAndPlaceCard, PointToPosition, ValidatePickAndPlaceCard, GoHome, DragCard, IsDealerReady
 
 import rclpy
 from rclpy.node import Node
@@ -28,6 +28,8 @@ PICK_AND_PLACE_SRV_NAME: str = 'pick_and_place_card'
 POINT_TO_POSITION_SRV_NAME: str = 'point_to_position'
 VALIDATE_PICK_AND_PLACE_SRV_NAME: str = 'validate_pick_and_place_card'
 GO_HOME_SRV_NAME: str = 'go_home'
+DRAG_CARD_SRV_NAME: str = 'drag_card'
+IS_DEALER_READY_SRV_NAME: str = 'is_dealer_ready'
 ABOVE_TABLE_Z: float = 0.12
 ON_TABLE_Z: float = 0.01
 
@@ -48,6 +50,11 @@ class TableCoordinates:
     def is_within_bounds(self, max_radius: float, min_radius: float) -> bool:
         return self.get_radius() >= min_radius and self.get_radius() <= max_radius
 
+    def to_list(self) -> list[float, float]:
+        return [self.x, self.y]
+
+    def get_distance(self, other_coord: "TableCoordinates") -> float:
+        return math.dist(self.to_list(), other_coord.to_list())
 
 class RX200DealerClientNode(Node):
     def __init__(self):
@@ -121,6 +128,8 @@ class RX200DealerClientNode(Node):
         self.create_service(ValidatePickAndPlaceCard, VALIDATE_PICK_AND_PLACE_SRV_NAME, self.handle_validate_pick_and_place_card)
         self.create_service(PointToPosition, POINT_TO_POSITION_SRV_NAME, self.handle_point_to_position)
         self.create_service(GoHome, GO_HOME_SRV_NAME, self.handle_go_home)
+        self.create_service(DragCard, DRAG_CARD_SRV_NAME, self.handle_drag_card)
+        self.create_service(IsDealerReady, IS_DEALER_READY_SRV_NAME, self.handle_is_dealer_ready)
 
         # Publish the dealer state for the remote GUI.
         self._status_pub = self.create_publisher(
@@ -295,6 +304,52 @@ class RX200DealerClientNode(Node):
         self._send_next()
         return response
 
+    def handle_is_dealer_ready(self, request, response):
+        response.ready = not self._busy
+
+        return response
+
+    def handle_drag_card(self, request, response):
+        # Reject requests while another operation is running.
+        if self._busy:
+            response.accepted = False
+            response.error = (
+                "Robot is busy executing another drag operation. "
+                "Please wait until it finishes."
+            )
+            self.get_logger().warning(response.error)
+            return response
+
+        start_coords = TableCoordinates(x=request.start_x, y=request.start_y)
+        end_coords: list[TableCoordinates] = []
+        for i in range(request.num_ends):
+            end_coords.append(TableCoordinates(x=request.end_x[i], y=request.end_y[i]))
+
+        # Prepare and reserve the operation before starting movement.
+        try:
+            self.sequence = self._drag_sequence(start_coords, end_coords)
+        except ValueError as exc:
+            response.accepted = False
+            response.error = str(exc)
+            self.get_logger().fatal(
+                f"Configured sequence is outside the allowed workspace. "
+                f"No motion will be sent: {exc}"
+            )
+            self._enter_fault(str(exc))
+            return response
+        self.step = 0
+        self._busy = True
+
+        self.get_logger().info(
+            "New pick-and-place request accepted and being serviced."
+        )
+
+        response.accepted = True
+        response.error = ""
+
+        self._send_next()
+        return response
+
     def handle_validate_pick_and_place_card(self, request, response):
         start_coords = TableCoordinates(x=request.start_x, y=request.start_y)
         end_coords = TableCoordinates(x=request.end_x, y=request.end_y)
@@ -339,6 +394,25 @@ class RX200DealerClientNode(Node):
 
         response.accepted = True
         return response
+ 
+    def _drag_sequence(self, start, ends):
+        z = 0.04
+        sequence = [
+            ("go to start", self._table_coordinates_to_above_table_pose(start)),
+            ("close gripper", lambda: self.send_gr_pose(False, manual_value=0.01)),
+            ("descend to start", self._table_coordinates_to_on_table_pose(start, z=z)),
+        ]
+        for cur_end in ends:
+            sequence.extend([
+                (f"drag to end {cur_end}", self._table_coordinates_to_on_table_pose(cur_end, z=z)),
+                ("drag to start", self._table_coordinates_to_on_table_pose(start, z=z)),
+            ])
+        sequence.extend([
+            ("retreat from start", self._table_coordinates_to_above_table_pose(start)),
+            ("home", self.home_pose),
+            ("release gripper", lambda: self.send_gr_pose(True)),
+        ])
+        return sequence
 
     # Steps for moving a card. Assumes the arm is already at 'start' with the gripper open 
     def _start_and_end_positions_to_sequence(self, start, end, start_roll_degrees=0.0, end_roll_degrees=0.0, level=0):
@@ -703,7 +777,7 @@ class RX200DealerClientNode(Node):
         future.add_done_callback(self._goal_response_cb)
         return True
 
-    def send_gr_pose(self, open=True):
+    def send_gr_pose(self, open=True, manual_value: Optional[float] = None):
         req = MotionPlanRequest()
         req.group_name = self.gripper_group
         req.allowed_planning_time = 2.0
@@ -713,6 +787,8 @@ class RX200DealerClientNode(Node):
         jc = JointConstraint()
         jc.joint_name = self.gripper_joint  # left_finger
         jc.position = 0.045 if open else 0.032
+        if manual_value is not None:
+            jc.position = manual_value
         jc.tolerance_above = 0.0
         jc.tolerance_below = 0.005
         jc.weight = 1.0
