@@ -73,7 +73,7 @@ class RX200DealerClientNode(Node):
         self.declare_parameter("place_clearance", 0.005)
         self.declare_parameter("max_stack_level", 2) # 3 cubes: levels 0, 1, 2
 
-        self.declare_parameter("radius_max", 1)
+        self.declare_parameter("radius_max", 0.4)
         self.declare_parameter("radius_min", 0.1)
 
         # Allowed Euler-angle ranges (degrees). These limit requested poses,
