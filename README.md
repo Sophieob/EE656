@@ -46,9 +46,6 @@ The CLI first sends the robot to the pickup position. When it reaches the positi
 
 <img width="337" height="337" alt="image" src="https://github.com/user-attachments/assets/c50b3331-f7e5-4282-a3ed-233b1e4dd7b8" />
 
-" />
-" />
-
 To calculate the radius     
   
 ```python
