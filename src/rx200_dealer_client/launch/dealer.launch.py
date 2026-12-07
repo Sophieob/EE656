@@ -78,21 +78,8 @@ def generate_launch_description():
             'filter_ns': 'pc_filter',
             'cloud_topic': '/camera/camera/depth/color/points',
             'enable_pipeline': 'true',
-            'use_pointcloud_tuner_gui': 'true',
+            'use_pointcloud_tuner_gui': 'false',
         }.items(),
-    )
-    perception_rviz = Node(
-        package='rviz2',
-        executable='rviz2',
-        name='perception_rviz',
-        namespace='rx200',
-        arguments=[
-            '-d', os.path.join(
-                get_package_share_directory('interbotix_xsarm_perception'),
-                'rviz', 'xsarm_perception.rviz'),
-            '-f', 'world',
-        ],
-        condition=IfCondition(use_camera),
     )
 
     # Starts our dealer and cube stacking nodes
@@ -125,6 +112,5 @@ def generate_launch_description():
         pc_filter,
         dealer_node,
         vision_node,
-        perception_rviz,
-        stacking_gui_node, #TODO
+        stacking_gui_node,
     ])
