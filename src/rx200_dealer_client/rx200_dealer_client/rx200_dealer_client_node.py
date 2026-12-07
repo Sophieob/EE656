@@ -396,7 +396,7 @@ class RX200DealerClientNode(Node):
         return response
  
     def _drag_sequence(self, start, ends):
-        z = 0.038
+        z = 0.04
         sequence = [
             ("go to start", self._table_coordinates_to_above_table_pose(start)),
             ("close gripper", lambda: self.send_gr_pose(False, manual_value=0.01)),
