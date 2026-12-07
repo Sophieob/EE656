@@ -1,48 +1,104 @@
-# Gambler: RX200 Card-Dealing Robot
+# Gambler: RX200 Card-Dealing and Stacking Robot
 
-## Project overview
+## Project Overview
 
-**Gambler** is a ROS 2 card-dealing project built around the Interbotix RX200 robotic arm. The operator provides pickup and drop-off table coordinates through a command-line interface (CLI). The robot moves to the pickup position, waits for the operator to position the card between the gripper fingers, then picks it up and moves it to the requested drop-off position. A 3D-printed card block measuring 88.9 mm × 63.5 mm × 25 mm gives the gripper a thicker object to hold because a standard playing card is too thin for a reliable grasp.
+**Gambler** is a ROS 2 robotics project using the Interbotix RX200 robotic arm. It combines computer vision, a graphical user interface (GUI), and automated pick-and-place operations to detect coloured blocks and stack them.
+
+The project also retains its original command-line interface (CLI) for card-dealing operations.
+
+## Project Structure
 
 The workspace contains two ROS 2 packages:
 
-- `rx200_dealer_client`: Python node, CLI, and launch file.
-- `rx200_dealer_interfaces`: custom ROS 2 service definitions used by the CLI and robot node.
+- `rx200_dealer_client`: Robot-control node, vision node, GUI, CLI, and launch files.
+- `rx200_dealer_interfaces`: Custom ROS 2 service definitions.
 
-Build the workspace with `colcon`. The launch file starts the RX200 MoveIt stack and the dealer node; it uses real hardware by default. The fake hardware option launches the simulated robot.
 
-To launch robot:
+## Build the Workspace
 
-```sh  
+```bash
+cd ~/Documents/EE656
+source /opt/ros/humble/setup.bash
+colcon build
+source install/setup.bash
+```
+
+## Launch the Application
+
+**Physical robot:**
+
+```bash
 ros2 launch rx200_dealer_client dealer.launch.py
 ```
 
-To launch simulated robot:
+**Simulated robot:**
 
-```sh
+```bash
 ros2 launch rx200_dealer_client dealer.launch.py hardware_type:=fake
 ```
-Keep this launch running while using the CLI. The CLI checks for the dealer services at startup and exits with a message if they have not appeared within three seconds.
 
-## Deal a card
+The GUI and camera-related components are enabled by default. To launch without the GUI:
 
-In a second terminal, source the ROS 2 installation and workspace overlay, then run the `deal` command:
+```bash
+ros2 launch rx200_dealer_client dealer.launch.py use_gui:=false
+```
 
-```sh
+## GUI-Based Stacking
+
+The GUI provides an interface for interacting with the vision and stacking workflow. The vision component supplies block information, while the dealer node controls the robot's pick-and-place sequence.
+
+The robot picks up a block, moves it to the destination, places it at the required stack height, releases it, and retreats.
+
+The GUI can also display dealer status updates published on:
+
+```text
+/rx200_dealer/status
+```
+
+Possible statuses include `IDLE`, `BUSY`, `COMPLETED`, and `FAULT`.
+
+## Command-Line Interface
+
+The original CLI supports card-dealing operations using pickup and drop-off coordinates in metres relative to the robot base frame.
+
+Example:
+
+```bash
 ros2 run rx200_dealer_client cli deal 0.2,0.1 0.1,-0.2
 ```
 
-The command takes two coordinates:
+Command format:
 
 ```text
-cli deal <PICKUP_X,PICKUP_Y> <DROPOFF_X,DROPOFF_Y>
+ros2 run rx200_dealer_client cli deal <PICKUP_X,PICKUP_Y> <DROPOFF_X,DROPOFF_Y>
 ```
 
-Each coordinate is written as `x,y`, with `x` first and `y` second. Values are in metres relative to the robot base frame. Use a comma between the values and no spaces. Negative values are allowed; for example, `0.3,-0.1` means x = 0.3 m and y = -0.1 m.
+Ensure all coordinates are within the robot's configured workspace and motion limits.
 
-The x and y coordinates provided for pick-up and drop-off points must allow for a radius between 0.10 m and 0.31 m from the center of the robot's base, measured across the table. 
+## Useful Commands
 
-The CLI first sends the robot to the pickup position. When it reaches the position, place the card block between the gripper fingers and press Enter. Type `c` or `cancel` to cancel before the pick-and-place operation begins. The robot then closes the gripper, lifts from pickup, moves above the drop-off point, lowers the card, opens the gripper, and retreats.
+List running nodes:
+
+```bash
+ros2 node list
+```
+
+Monitor dealer status:
+
+```bash
+ros2 topic echo /rx200_dealer/status
+```
+
+## Safety
+
+- Keep hands and objects clear of the robot's working area during movement.
+- Check that the workspace is clear before starting a stacking operation.
+- Keep the emergency stop accessible.
+- Monitor the robot and stop the system if unexpected movement occurs.
+
+## Repository
+
+GitHub: https://github.com/Sophieob/EE656
 
 <img width="674" height="674" alt="image" src="https://github.com/user-attachments/assets/c50b3331-f7e5-4282-a3ed-233b1e4dd7b8" />
 
