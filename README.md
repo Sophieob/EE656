@@ -93,7 +93,6 @@ ros2 topic echo /rx200_dealer/status
 
 - Keep hands and objects clear of the robot's working area during movement.
 - Check that the workspace is clear before starting a stacking operation.
-- Keep the emergency stop accessible.
 - Monitor the robot and stop the system if unexpected movement occurs.
 
 ## Repository
