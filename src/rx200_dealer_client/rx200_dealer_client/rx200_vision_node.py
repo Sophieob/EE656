@@ -23,6 +23,7 @@ from cv_bridge import CvBridge
 from typing import Any
 from sensor_msgs.msg import Image
 import cv2
+from rclpy.task import Future
 
 GET_CLUSTER_COORDINATES_SRV_NAME: str = "get_cluster_coordinates"
 GET_CLUSTER_TOP_ROTATION_SRV_NAME: str = "get_cluster_top_rotation"
@@ -175,6 +176,17 @@ class RX200VisionNode(Node):
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         return contours
 
+    async def _sleep(self, seconds: float):
+        future = Future()
+
+        def on_timeout():
+            timer.cancel()
+            future.set_result(None)
+
+        timer = self.create_timer(seconds, on_timeout, callback_group=ReentrantCallbackGroup())
+        await future
+        self.destroy_timer(timer)
+
     def _single_rotation(self, colour: Colour):
         # Top-face angle in degrees (-45, 45) from the latest image, or None if the cube isn't visible
         contours = self._get_contours(colour)
@@ -183,9 +195,9 @@ class RX200VisionNode(Node):
         if not contours:
             return None
         largest_contour = max(contours, key=cv2.contourArea)
-        (cx, cy), (width, height), angle = cv2.minAreaRect(largest_contour)
-        # A square looks the same every 90 degrees so fold any angle into -45, 45 (smallest gripper turn)
-        return ((angle + 45.0) % 90.0) - 45.0 # Eeee... I think this hsould work
+        _, _, angle = cv2.minAreaRect(largest_contour)
+        # Square looks the same every 90 degrees so transform any angle into -45, 45 (smallest gripper turn)
+        return ((angle + 45.0) % 90.0) - 45.0
 
     async def _get_cluster_top_rotation(self, colour: Colour) -> float:
         num = int(self.get_parameter("rotation_samples").value)
@@ -201,7 +213,7 @@ class RX200VisionNode(Node):
                 if angle is not None:
                     angles.append(angle)
             if i < num - 1:
-                time.sleep(period)
+                await self._sleep(period)
 
         if not angles:
             raise RuntimeError(F"No contours found for colour {colour}, can't determine cluster orientation")
@@ -294,7 +306,7 @@ class RX200VisionNode(Node):
             response = await self.get_cluster_positions_client.call_async(ClusterInfoArray.Request())
             samples.append(list(response.clusters))
             if i < num_samples -1:
-                time.sleep(period)
+                await self._sleep(period)
         return samples
 
     @staticmethod
