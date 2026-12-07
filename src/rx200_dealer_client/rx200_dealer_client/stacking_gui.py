@@ -1,12 +1,5 @@
 #!/usr/bin/env python3
-from rx200_dealer_interfaces.srv import (
-    GetClusterCoordinates,
-    GetClusterTopRotation,
-    PickAndPlaceCard,
-    GoHome,
-    DragCard,
-    IsDealerReady,
-)
+from rx200_dealer_interfaces.srv import GetClusterCoordinates, GetClusterTOPRotation, PickAndPlaceCard, PointTOPosition, GoHome, DragCard, IsDealerReady
 import json
 import math
 import threading
@@ -28,9 +21,9 @@ from rx200_dealer_client.rx200_dealer_client_node import PICK_AND_PLACE_SRV_NAME
 from rx200_dealer_client.rx200_vision_node import Colour, GET_CLUSTER_COORDINATES_SRV_NAME, GET_CLUSTER_TOP_ROTATION_SRV_NAME
  
 COLORS = {
-"red": ("RED", "#e53935"),
-"blue": ("BLUE", "#1e88e5"),
-"yellow": ("YELLOW", "#fdd835"),
+"RED": ("RED", "#e53935"),
+"BLUE": ("BLUE", "#1e88e5"),
+"YELLOW": ("YELLOW", "#fdd835"),
 }
 SRV_TIMEOUT_SECS = 10
 OPTIMAL_CUBE_DISTANCE = 0.065
@@ -39,7 +32,7 @@ class StackingGuiNode(Node):
     def __init__(self):
         super().__init__("stacking_gui")
 
-        # Metres to push each pick point away from the robot base (same default as cli.py)
+        # Meters to push each pick pount away from the robot base same as cli
         self.declare_parameter("grasp_offset", GRASP_OFFSET)
 
         # Retry logic: after each pick, look again from the home position and if the specified cube is still on the table, try again
@@ -47,7 +40,7 @@ class StackingGuiNode(Node):
         self.declare_parameter("stack_exclusion_radius", 0.06)
         self.declare_parameter("verify_settle_secs", 1.5)
 
-        # Existing stacking-order publisher
+        # stacking-order publisher
         self.publisher = self.create_publisher(
             String, "/ee656/stacking_order", 10
         )
@@ -58,9 +51,9 @@ class StackingGuiNode(Node):
             GET_CLUSTER_COORDINATES_SRV_NAME
         )
 
-        # Vision service: top-face rotation of a cube, so the gripper can line up with it
+        # Vision service: Top-face rotation of a cube, so the gripper can line up with it
         self.rotation_client = self.create_client(
-            GetClusterTopRotation, GET_CLUSTER_TOP_ROTATION_SRV_NAME,
+            GetClusterTOPRotation, GET_CLUSTER_TOP_ROTATION_SRV_NAME,
         )
 
         # Dealer service: request one pick-and-place operation.
@@ -69,7 +62,7 @@ class StackingGuiNode(Node):
             PICK_AND_PLACE_SRV_NAME,
         )
 
-        # Existing dealer service for returning the robot home.
+        # Dealer service for returing the robot home
         self.home_client = self.create_client(
             GoHome,
             GO_HOME_SRV_NAME,
@@ -78,7 +71,7 @@ class StackingGuiNode(Node):
 
         self.is_dealer_ready_client = self.create_client(IsDealerReady, IS_DEALER_READY_SRV_NAME)
 
-        # Receive dealer movement status.
+        # Receive dealer movemebnt status.
         self.status_events = []
         self.status_subscription = self.create_subscription(
             String,
@@ -184,7 +177,7 @@ class StackingGuiNode(Node):
     def camera_callback(self, msg):
         try:
             frame = self.bridge.imgmsg_to_cv2(
-                msg, desired_encoding="rgb8"
+                msg, desiRED_encoding="rgb8"
             )
  
             with self.image_lock:
@@ -197,10 +190,10 @@ class StackingGuiNode(Node):
  
     def send_order(self, order):
         msg = String()
-        msg.data = json.dumps({"order_bottom_to_top": order})
+        msg.data = json.dumps({"order_BOTTOM_to_TOP": order})
         self.publisher.publish(msg)
         self.get_logger().info(
-            "Published order bottom to top: " + " -> ".join(order)
+            "Published order BOTTOM to TOP: " + " -> ".join(order)
         )   
 
     def dealer_status_callback(self, msg):
@@ -218,13 +211,13 @@ class App:
         self.camera_photo = None
  
         self.root = tk.Tk()
-        self.root.title("EE656 Assignment 2 - Cube Stacking")
+        self.root.title("EE656 Assignment 2")
         self.root.geometry("1100x700")
         self.root.minsize(950, 620)
         self.root.configure(bg="#f4f6f8")
         self.root.protocol("WM_DELETE_WINDOW", self.close)
  
-        # Main heading
+        #Main heading
         tk.Label(
             self.root,
             text="CUBE STACKING PLANNER",
@@ -235,19 +228,19 @@ class App:
  
         tk.Label(
             self.root,
-            text="Choose the order from BOTTOM to TOP",
+            text="Choose the order fromn BOTTOM to TOP",
             font=("Arial", 12),
             bg="#f4f6f8",
             fg="#455a64"
         ).pack(pady=(0, 12))
  
-        # Main content: camera on the left, controls on the right
+        # CAMERA ON LEFT PANEL AND CONTROLS ON RIGHT PANEL 
+
         content = tk.Frame(self.root, bg="#f4f6f8")
         content.pack(fill="both", expand=True, padx=18, pady=8)
  
-        # --------------------------------------------------
-        # LEFT PANEL: LIVE CAMERA
-        # --------------------------------------------------
+        # LEFT PANEL
+
         camera_frame = tk.Frame(
             content,
             bg="#e8edf1",
@@ -271,7 +264,7 @@ class App:
  
         self.camera_label = tk.Label(
             camera_frame,
-            text="Waiting for camera images...",
+            text="Waiting for camera images....",
             font=("Arial", 11),
             bg="#202830",
             fg="white",
@@ -294,9 +287,8 @@ class App:
         )
         self.camera_status.pack(pady=(0, 12))
  
-        # --------------------------------------------------
-        # RIGHT PANEL: EXISTING STACKING CONTROLS
-        # --------------------------------------------------
+        # RIGHT PANEL
+
         controls = tk.Frame(content, bg="#f4f6f8", width=420)
         controls.pack(side="right", fill="y", padx=(8, 0))
         controls.pack_propagate(False)
@@ -316,7 +308,7 @@ class App:
  
         self.buttons = {}
  
-        for i, color in enumerate(("red", "blue", "yellow")):
+        for i, color in enumerate(("RED", "BLUE", "YELLOW")):
             label, hexcolor = COLORS[color]
  
             button = tk.Button(
@@ -335,7 +327,7 @@ class App:
  
         tk.Label(
             controls,
-            text="Planned stack (bottom → top)",
+            text="planned stack (BOTTOM - TOP)",
             font=("Arial", 12, "bold"),
             bg="#f4f6f8",
             fg="#263238"
@@ -400,7 +392,7 @@ class App:
         # Display detected block positions
         self.detection_output = tk.Label(
             controls,
-            text="No blocks detected yet.",
+            text="No blocks detected yet. ",
             font=("Arial", 10),
             bg="#f4f6f8",
             fg="#263238",
@@ -439,7 +431,7 @@ class App:
         )
         self.confirm_btn.grid(row=1, column=0, columnspan=2, pady=6)
 
-        # Manually return the robot to its configured home pose.
+        # Home pose button 
         self.home_btn = tk.Button(
             actions,
             text="HOME",
@@ -462,9 +454,8 @@ class App:
         # Refresh camera display through Tkinter's event loop
         self.update_camera()
  
-    # --------------------------------------------------
     # CAMERA DISPLAY
-    # --------------------------------------------------
+
     def update_camera(self):
         try:
             with self.node.image_lock:
@@ -489,19 +480,17 @@ class App:
  
         except Exception as e:
             self.node.get_logger().warning(
-                f"Camera display error: {e}"
+                f"Camera display error {e}"
             )
  
         finally:
             if self.root.winfo_exists():
                 self.root.after(100, self.update_camera)
  
-    # --------------------------------------------------
-    # EXISTING STACKING LOGIC
-    # --------------------------------------------------
+    # STACKING LOGIC
     
     def detect_blocks(self):
-        """Request the positions of the three block colours."""
+        """Request the posiitons of the three block colours."""
 
         if not self.node.cluster_client.service_is_ready():
             self.status.config(
@@ -520,14 +509,13 @@ class App:
 
         self.detect_btn.config(state="disabled")
         self.detection_output.config(text="Detecting blocks...")
-        self.status.config(text="Requesting block coordinates...")
+        self.status.config(text="Requesting block coordinates....")
 
         self.request_next_colour()
 
 
     def request_next_colour(self):
         """Request coordinates for the next colour."""
-
         if self.detection_index >= len(self.detection_colours):
             self.show_detection_results()
             return
@@ -546,7 +534,6 @@ class App:
             self.node.cluster_client.call_async(request)
         )
 
-        # Poll the service result without blocking the GUI.
         self.root.after(100, self.check_detection_result)
 
 
@@ -636,7 +623,7 @@ class App:
     def refresh(self):
         """Refresh the order display without starting robot movement."""
 
-        names = ("bottom", "middle", "top")
+        names = ("BOTTOM", "MIDDLE", "TOP")
 
         for i, slot in enumerate(self.slots):
             if i < len(self.order):
@@ -664,23 +651,23 @@ class App:
                      f"({len(self.order) + 1} of 3)"
             )
             self.status.config(
-                text=f"{3 - len(self.order)} cube(s) left to choose."
+                text=f"{3 - len(self.order)} cube(s) left to choose "
             )
             self.confirm_btn.config(state="disabled")
         else:
             self.prompt.config(text="Your stacking order is ready")
             self.status.config(
-                text="Order: " + " → ".join(
+                text="Order: " + " - ".join(
                     c.upper() for c in self.order
                 )
             )
             self.confirm_btn.config(state="normal")
 
     def start_stacking(self):
-        """Validate detections and start the bottom-to-top sequence."""
+        """Validate detections and start the BOTTOM-to-TOP sequence."""
 
         if len(self.order) != 3 or set(self.order) != {
-            "blue", "yellow", "red"
+            "BLUE", "YELLOW", "RED"
         }:
             messagebox.showerror(
                 "Invalid order",
@@ -691,14 +678,14 @@ class App:
         if not self.node.pick_client.service_is_ready():
             messagebox.showerror(
                 "Dealer unavailable",
-                "The pick-and-place service is not available.",
+                "The pick-and-place service is not available",
             )
             return
 
         if not self.node.cluster_client.service_is_ready():
             messagebox.showerror(
                 "Vision unavailable",
-                "The block-coordinate service is not available.",
+                "The block-coordinate service is not available",
             )
             return
 
@@ -707,7 +694,7 @@ class App:
 
             if positions is None or len(positions) != 1:
                 messagebox.showerror(
-                    "Detection required",
+                    "Detection requiRED",
                     f"Expected exactly one {colour} block.\n"
                     "Run block detection again and verify the results.",
                 )
@@ -749,7 +736,7 @@ class App:
         max_attempts = int(self.node.get_parameter("max_attempts").value)
         self.status.config(
             text=f"{colour.upper()}: attempt {self.stack_attempts}/{max_attempts} - "
-            "separating from nearby cubes..."
+            "seprating from nearby cubes..."
         )
 
         self.optimise_result = {}
@@ -765,20 +752,19 @@ class App:
         self.root.after(100, self.check_optimise_result)
 
     def check_optimise_result(self):
-        # Wait for make_coord_optimal, then measure the rotation and pick
         if self.optimise_thread.is_alive():
             self.root.after(100, self.check_optimise_result)
             return
 
         if "error" in self.optimise_result:
-            self.stop_stacking(f"Could not get clear coordinates: {self.optimise_result['error']}")
+            self.sTOP_stacking(f"Could not get clear coordinates: {self.optimise_result['error']}")
             return
 
         colour = self.stack_sequence[self.stack_index]
         coords = self.optimise_result["coords"]
         self.last_positions[colour.upper()] = (coords.x, coords.y, 0.0)
 
-        # Apply the same grasp offset as cli.py so that the gripper reaches the centre of the cube
+        # Apply the same grasp offset as cli so that the gripper reaches the centre of the cube
         offset = float(self.node.get_parameter("grasp_offset").value)
         target = push_out(coords, offset)
         self.node.get_logger().info(
@@ -789,13 +775,12 @@ class App:
         self.stack_target = target
         self.status.config(text=f"Measuring {colour.upper()} cube rotation...")
 
-        # As vision for the cube's rotation before picking it
         colour_codes = {"RED": 1, "YELLOW": 2, "BLUE": 3}
         if not self.node.rotation_client.service_is_ready():
             self.node.get_logger().warning("Rotation service unavailable; picking with roll 0")
             self.send_pick_request(0.0)
             return
-        rotation_request = GetClusterTopRotation.Request()
+        rotation_request = GetClusterTOPRotation.Request()
         rotation_request.colour_code = colour_codes[colour.upper()]
         self.rotation_future = self.node.rotation_client.call_async(rotation_request)
         self.root.after(100, self.check_rotation_result)
@@ -813,7 +798,7 @@ class App:
             if response is None or not response.succeeded:
                 raise RuntimeError(response.error if response else "no response")
             roll = float(response.rotation_degrees)
-            self.node.get_logger().info(f"{colour.upper()}: rotating gripper by {roll:.1f} deg")
+            self.node.get_logger().info(f"{colour.upper()}: rotating the gripper by {roll:.1f} deg")
         except Exception as error:
             # Still try to pick 
             self.node.get_logger().warning(
@@ -823,7 +808,7 @@ class App:
         self.send_pick_request(roll)
     
     def send_pick_request(self, roll_degrees):
-        #Send the pick and place request for th current cube
+        #Send the pick and place request for the current cube
         
         colour = self.stack_sequence[self.stack_index]
         target = self.stack_target
@@ -870,7 +855,7 @@ class App:
                 )
 
         except Exception as error:
-            self.stop_stacking(str(error))
+            self.sTOP_stacking(str(error))
             return
 
         self.stack_request_accepted = True
@@ -884,8 +869,7 @@ class App:
         self.root.after(100, self.check_stack_status)
 
     def check_stack_status(self):
-        """Wait for BUSY followed by COMPLETED, or stop on FAULT."""
-
+        """Wait for BUSY followed by COMPLETED, or sTOP on FAULT."""
         events = self.node.status_events[
             self.stack_status_event_index:
         ]
@@ -894,7 +878,7 @@ class App:
             status = event.split(":", 1)[0].strip().upper()
 
             if status == "FAULT":
-                self.stop_stacking(event)
+                self.sTOP_stacking(event)
                 return
 
             if status == "BUSY":
@@ -907,10 +891,6 @@ class App:
                     text=f"{colour.upper()} sequence finished - checking the cube was picked up"
                 )
 
-                # self.stack_index += 1
-
-                # Give the GUI a moment to update before the next request.
-                # self.root.after(500, self.run_next_stack_step)
                 settle_ms = int(1000 * float(self.node.get_parameter("verify_settle_secs").value))
                 self.root.after(settle_ms, lambda: self.detect_colour(colour, self.check_pick_result))
                 return
@@ -918,18 +898,18 @@ class App:
         self.root.after(100, self.check_stack_status)
     
     def check_pick_result(self, positions):
-        # After a pick, if the cube is gone from the table = success, still there = try again up to max_attempts
+        # After a pick if the cube is gone from the table = success, still there = try again up to max_attempts
         colour = self.stack_sequence[self.stack_index]
         max_attempts = int(self.node.get_parameter("max_attempts").value)
 
         if positions is None:
-            self.stop_stacking(f"Vision request failed while checking the {colour.upper()} pick")
+            self.sTOP_stacking(f"Vision request failed while checking the {colour.upper()} pick")
             return
         
         remaining = self.off_stack(positions)
 
         if not remaining:
-            # Sucess, only now move up a stack level
+            #Sucess, only move up a stack level
             self.attempt_counts[colour.upper()] = self.stack_attempts
             self.node.get_logger().info(
                 f"{colour.upper()}: picked and places near {self.stack_attempts} attempt(s))")
@@ -951,8 +931,8 @@ class App:
             f"{self.stack_attempts}/{max_attempts}")
         
         if self.stack_attempts >= max_attempts:
-            self.stop_stacking(
-                f"{colour.upper()} not picked up - retrying"
+            self.sTOP_stacking(
+                f"{colour.upper()} not picked up - retrying "
                 f"Check that it is upright, reachable and not touching another cube"
             )
             return
@@ -966,7 +946,6 @@ class App:
         self.root.after(500, self.run_next_stack_step)
 
     def detect_colour(self, colour, on_done):
-        # ASk vision node for one colour without blocking the GUI
         colour_codes = {"RED":1, "YELLOW": 2, "BLUE": 3}
 
         if not self.node.cluster_client.service_is_ready():
@@ -1000,28 +979,28 @@ class App:
         radius = float(self.node.get_parameter("stack_exclusion_radius").value)
         return [p for p in positions if math.hypot(p[0] - sx, p[1] - sy) > radius]
 
-    def stop_stacking(self, reason):
-        """Stop the GUI sequence without submitting further movements."""
+    def sTOP_stacking(self, reason):
+        """STOP the GUI sequence without submitting further movements."""
 
-        self.status.config(text="Stacking stopped. Check the robot.")
+        self.status.config(text="Stacking sTOPped, check the robot.")
 
         self.confirm_btn.config(state="disabled")
         self.detect_btn.config(state="normal")
         self.home_btn.config(state="normal")
 
         messagebox.showerror(
-            "Stacking stopped",
-            f"No further blocks will be submitted.\n\n{reason}\n\n"
+            "Stacking sTOPped",
+            f"No futrther blocks will be submitted.\n\n{reason}\n\n"
             "Inspect the physical robot and dealer status before "
-            "attempting another run.",
+            "attempting another run,",
         )
     
     def go_home(self):
-        """Request the existing dealer home service without blocking Tkinter."""
+        """Request the existing dealer home service without blocking TKinter."""
 
         if not self.node.home_client.service_is_ready():
             messagebox.showerror(
-                "Home service unavailable",
+                "Home service unavailable.",
                 "The /go_home service is not available. "
                 "Check that the dealer node is running.",
             )
@@ -1036,7 +1015,7 @@ class App:
             )
         except Exception as error:
             self.home_btn.config(state="normal")
-            messagebox.showerror("Home request failed", str(error))
+            messagebox.showerror("Home request failed.", str(error))
             return
 
         def check_home_result():
@@ -1057,32 +1036,32 @@ class App:
                     )
 
                 self.status.config(
-                    text="Home request accepted. Waiting for the robot..."
+                    text="Home request accepted, waiting for the robot..."
                 )
 
             except Exception as error:
                 self.status.config(text="Home request failed.")
-                messagebox.showerror("Home request failed", str(error))
+                messagebox.showerror("Home request failed.", str(error))
 
         self.root.after(100, check_home_result)
 
     def confirm(self):
         if len(self.order) != 3:
             messagebox.showwarning(
-                "Incomplete order",
-                "Select all three colours first.",
+                "Incomplete Order",
+                "Select all Three Colors first.",
             )
             return
 
         if not messagebox.askyesno(
-            "Confirm physical movement",
-            "The RX200 will move and pick up the detected blocks.\n\n"
-            "Stacking order, bottom to top:\n"
-            + " → ".join(c.upper() for c in self.order)
+            "Confirm the Physical Movement",
+            "The Gambler will move and pick up the blocks.\n\n"
+            "Stacking order, BOTTOM to TOP:\n"
+            + " - ".join(c.upper() for c in self.order)
             + "\n\n"
-            "Confirm that the workspace is clear, the blocks are "
-            "reachable, and the emergency stop is accessible.\n\n"
-            "Start robot movement?",
+            "Confirm that the workspace is clear, and blocks are"
+            "reachable, and the power cable is accessible. \n\n"
+            "Star the Movement?",
         ):
             return
 
@@ -1103,5 +1082,4 @@ def main(args=None):
         if rclpy.ok(): rclpy.shutdown()
  
 if __name__=="__main__": main()
- 
  
