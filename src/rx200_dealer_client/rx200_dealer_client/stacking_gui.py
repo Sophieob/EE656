@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-from rx200_dealer_interfaces.srv import GetClusterCoordinates, GetClusterTOPRotation, PickAndPlaceCard, PointTOPosition, GoHome, DragCard, IsDealerReady
+from rx200_dealer_interfaces.srv import GetClusterCoordinates, GetClusterTopRotation, PickAndPlaceCard, PointToPosition, GoHome, DragCard, IsDealerReady
 import json
 import math
 import threading
@@ -53,7 +53,7 @@ class StackingGuiNode(Node):
 
         # Vision service: Top-face rotation of a cube, so the gripper can line up with it
         self.rotation_client = self.create_client(
-            GetClusterTOPRotation, GET_CLUSTER_TOP_ROTATION_SRV_NAME,
+            GetClusterTopRotation, GET_CLUSTER_TOP_ROTATION_SRV_NAME,
         )
 
         # Dealer service: request one pick-and-place operation.
@@ -177,7 +177,7 @@ class StackingGuiNode(Node):
     def camera_callback(self, msg):
         try:
             frame = self.bridge.imgmsg_to_cv2(
-                msg, desiRED_encoding="rgb8"
+                msg, desired_encoding="rgb8"
             )
  
             with self.image_lock:
@@ -190,7 +190,7 @@ class StackingGuiNode(Node):
  
     def send_order(self, order):
         msg = String()
-        msg.data = json.dumps({"order_BOTTOM_to_TOP": order})
+        msg.data = json.dumps({"order_bottom_to_top": order})
         self.publisher.publish(msg)
         self.get_logger().info(
             "Published order BOTTOM to TOP: " + " -> ".join(order)
@@ -780,7 +780,7 @@ class App:
             self.node.get_logger().warning("Rotation service unavailable; picking with roll 0")
             self.send_pick_request(0.0)
             return
-        rotation_request = GetClusterTOPRotation.Request()
+        rotation_request = GetClusterTopRotation.Request()
         rotation_request.colour_code = colour_codes[colour.upper()]
         self.rotation_future = self.node.rotation_client.call_async(rotation_request)
         self.root.after(100, self.check_rotation_result)
