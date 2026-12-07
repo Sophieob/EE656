@@ -73,7 +73,7 @@ class RX200DealerClientNode(Node):
         self.declare_parameter("place_clearance", 0.005)
         self.declare_parameter("max_stack_level", 2) # 3 cubes: levels 0, 1, 2
 
-        self.declare_parameter("radius_max", 0.4)
+        self.declare_parameter("radius_max", 1.0)
         self.declare_parameter("radius_min", 0.1)
 
         # Allowed Euler-angle ranges (degrees). These limit requested poses,
@@ -396,19 +396,35 @@ class RX200DealerClientNode(Node):
         return response
  
     def _drag_sequence(self, start, ends):
-        z = 0.04
+        z = 0.038
         sequence = [
             ("go to start", self._table_coordinates_to_above_table_pose(start)),
             ("close gripper", lambda: self.send_gr_pose(False, manual_value=0.01)),
             ("descend to start", self._table_coordinates_to_on_table_pose(start, z=z)),
         ]
-        for cur_end in ends:
-            sequence.extend([
-                (f"drag to end {cur_end}", self._table_coordinates_to_on_table_pose(cur_end, z=z)),
-                ("drag to start", self._table_coordinates_to_on_table_pose(start, z=z)),
-            ])
+        match len(ends):
+            case 1:
+                half_cube_size = self._limit("cube_size")
+                change_x = ends[0].x - start.x
+                change_y = ends[0].y - start.y
+                dist = math.hypot(change_x, change_y)
+                new_x = start.x - (half_cube_size * change_x / dist)
+                new_y = start.y - (half_cube_size * change_y / dist)
+                new_start = TableCoordinates(new_x, new_y)
+                sequence.extend([
+                    (f"drag to new start", self._table_coordinates_to_on_table_pose(new_start, z=z)),
+                    ("retreat from new start", self._table_coordinates_to_above_table_pose(new_start))
+                ])
+            case _:
+                for cur_end in ends:
+                    sequence.extend([
+                        (f"drag to end {cur_end}", self._table_coordinates_to_on_table_pose(cur_end, z=z)),
+                        ("drag to start", self._table_coordinates_to_on_table_pose(start, z=z)),
+                    ])
+                sequence.append(
+                    ("retreat from start", self._table_coordinates_to_above_table_pose(start))
+                )
         sequence.extend([
-            ("retreat from start", self._table_coordinates_to_above_table_pose(start)),
             ("home", self.home_pose),
             ("release gripper", lambda: self.send_gr_pose(True)),
         ])

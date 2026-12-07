@@ -100,9 +100,6 @@ class StackingGuiNode(Node):
         )
 
     def _call_service(self, client, request, srv_name: str):
-        # main() already spins this node in a background thread, so wait for the
-        # future here instead of calling spin_until_future_complete (which would
-        # try to spin the node a second time). Must not be called from the Tk thread.
         future = client.call_async(request)
         done = threading.Event()
         future.add_done_callback(lambda _: done.set())
