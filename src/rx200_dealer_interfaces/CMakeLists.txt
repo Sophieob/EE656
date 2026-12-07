@@ -31,6 +31,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/GetClusterCoordinates.srv"
   "srv/GetClusterTopRotation.srv"
   "srv/GoHome.srv"
+  "srv/DragCard.srv"
+  "srv/IsDealerReady.srv"
 )
 
 ament_export_dependencies(rosidl_default_runtime)

@@ -3,12 +3,15 @@ from rx200_dealer_interfaces.srv import (
     GetClusterCoordinates,
     GetClusterTopRotation,
     PickAndPlaceCard,
-    PointToPosition,
     GoHome,
+    DragCard,
+    IsDealerReady,
 )
 import json
 import math
 import threading
+import time
+from typing import Optional
 import tkinter as tk
 from tkinter import messagebox
  
@@ -21,13 +24,17 @@ from PIL import Image, ImageTk
 
 from rx200_dealer_client.cli import push_out, GRASP_OFFSET
 from rx200_dealer_client.rx200_dealer_client_node import TableCoordinates
+from rx200_dealer_client.rx200_dealer_client_node import PICK_AND_PLACE_SRV_NAME, POINT_TO_POSITION_SRV_NAME, VALIDATE_PICK_AND_PLACE_SRV_NAME, GO_HOME_SRV_NAME, DRAG_CARD_SRV_NAME, IS_DEALER_READY_SRV_NAME, TableCoordinates, ABOVE_TABLE_Z, ON_TABLE_Z
+from rx200_dealer_client.rx200_vision_node import Colour, GET_CLUSTER_COORDINATES_SRV_NAME, GET_CLUSTER_TOP_ROTATION_SRV_NAME
  
 COLORS = {
 "red": ("RED", "#e53935"),
 "blue": ("BLUE", "#1e88e5"),
 "yellow": ("YELLOW", "#fdd835"),
 }
- 
+SRV_TIMEOUT_SECS = 10
+OPTIMAL_CUBE_DISTANCE = 0.065
+
 class StackingGuiNode(Node):
     def __init__(self):
         super().__init__("stacking_gui")
@@ -48,36 +55,28 @@ class StackingGuiNode(Node):
         # Request block positions from the existing vision node.
         self.cluster_client = self.create_client(
             GetClusterCoordinates,
-            "/get_cluster_coordinates"
+            GET_CLUSTER_COORDINATES_SRV_NAME
         )
 
         # Vision service: top-face rotation of a cube, so the gripper can line up with it
         self.rotation_client = self.create_client(
-            GetClusterTopRotation, 
-            "/get_cluster_top_rotation",
+            GetClusterTopRotation, GET_CLUSTER_TOP_ROTATION_SRV_NAME,
         )
 
         # Dealer service: request one pick-and-place operation.
         self.pick_client = self.create_client(
             PickAndPlaceCard,
-            "/pick_and_place_card",
-        )
-
-        self.point_client = self.create_client(
-            PointToPosition,
-            "/point_to_position",
-        )
-
-        self.pick_client = self.create_client(
-            PickAndPlaceCard,
-            "/pick_and_place_card",
+            PICK_AND_PLACE_SRV_NAME,
         )
 
         # Existing dealer service for returning the robot home.
         self.home_client = self.create_client(
             GoHome,
-            "/go_home",
+            GO_HOME_SRV_NAME,
         )
+        self.drag_card_client = self.create_client(DragCard, DRAG_CARD_SRV_NAME)
+
+        self.is_dealer_ready_client = self.create_client(IsDealerReady, IS_DEALER_READY_SRV_NAME)
 
         # Receive dealer movement status.
         self.status_events = []
@@ -99,6 +98,88 @@ class StackingGuiNode(Node):
             self.camera_callback,
             1
         )
+
+    def _call_service(self, client, request, srv_name: str):
+        future = client.call_async(request)
+        done = threading.Event()
+        future.add_done_callback(lambda _: done.set())
+        if not done.wait(timeout=SRV_TIMEOUT_SECS):
+            raise RuntimeError(f'No response from {srv_name} within {SRV_TIMEOUT_SECS}s')
+        return future.result()
+
+    def block_until_dealer_ready(self, poll_period_secs: float = 0.2):
+        while not self._call_service(self.is_dealer_ready_client, IsDealerReady.Request(), IS_DEALER_READY_SRV_NAME).ready:
+            time.sleep(poll_period_secs)
+
+    def drag_card(self, start_coords: TableCoordinates, end_coords: list[TableCoordinates]):
+        end_x: list[float] = []
+        end_y: list[float] = []
+        for cur_end in end_coords:
+            end_x.append(cur_end.x)
+            end_y.append(cur_end.y)
+        request = DragCard.Request(start_x=start_coords.x, start_y=start_coords.y, end_x=end_x, end_y=end_y, num_ends=len(end_coords))
+        response = self._call_service(self.drag_card_client, request, DRAG_CARD_SRV_NAME)
+        if response.accepted:
+            self.get_logger().info(f'Drag accepted: ({start_coords.x:.3f}, {start_coords.y:.3f}) -> {end_coords}')
+        else:
+            raise ValueError(f'Rejected: {response.error}')
+
+    def _get_block_coordinates(self, colour: Colour) -> list[TableCoordinates]:
+        request = GetClusterCoordinates.Request(
+            reference_frame="rx200/base_link",
+            colour_code=colour.value,
+        )
+        response = self._call_service(self.cluster_client, request, GET_CLUSTER_COORDINATES_SRV_NAME)
+        if not response.succeeded:
+            raise RuntimeError(f"An error was raised when trying to get block coordinates: {response.error}")
+
+        return [TableCoordinates(response.x[i], response.y[i]) for i in range(response.num_clusters)]
+
+    def get_coords_and_close_clusters(self, colour_to_pick: Colour) -> tuple[Optional[TableCoordinates], bool, list[tuple[Colour, float, TableCoordinates]]]:
+        clusters: list[tuple[Colour, TableCoordinates]] = []
+        ref_coords = None
+        distances: list[tuple[Colour, float, TableCoordinates]] = []
+        too_tight: bool = False
+        for cur_colour in Colour:
+            if cur_colour == Colour.UNKNOWN:
+                continue
+
+            cur_clusters = self._get_block_coordinates(cur_colour)
+            if cur_clusters is not None and len(cur_clusters) > 0:
+                clusters.append((cur_colour, cur_clusters[0]))
+                if cur_colour == colour_to_pick:
+                    ref_coords = cur_clusters[0]
+
+        if ref_coords is None:
+            return (ref_coords, too_tight, distances)
+
+        # Get distances from all clusters to find out which ones are too close
+        for cur_colour, cur_coords in clusters:
+            if cur_colour == colour_to_pick:
+                continue
+
+            distance = ref_coords.get_distance(cur_coords)
+            if distance < OPTIMAL_CUBE_DISTANCE:
+                too_tight = True
+            distances.append((cur_colour, distance, cur_coords))
+
+        return (ref_coords, too_tight, distances)
+
+    def make_coord_optimal(self, colour: Colour) -> TableCoordinates:
+        (coordinates, too_tight, other_clusters) = self.get_coords_and_close_clusters(colour)
+        num_movements = 0
+        while too_tight and num_movements <= 3:
+            num_movements += 1
+            ends: list[TableCoordinates] = [push_out(cur_other[2]) for cur_other in other_clusters if cur_other[1] < OPTIMAL_CUBE_DISTANCE]
+            self.drag_card(push_out(coordinates), ends)
+            self.block_until_dealer_ready()
+            (coordinates, too_tight, other_clusters) = self.get_coords_and_close_clusters(colour)
+
+        if coordinates is None:
+            raise RuntimeError(f"Vision could not find the {colour.name} block")
+
+        self.get_logger().info(f"{colour.name}: coordinates now optimal after {num_movements} drag(s)")
+        return coordinates
  
     def camera_callback(self, msg):
         try:
@@ -665,43 +746,43 @@ class App:
             return
 
         colour = self.stack_sequence[self.stack_index]
-        positions = self.detected_blocks[colour.upper()]
         max_attempts = int(self.node.get_parameter("max_attempts").value)
-
-        # Locate this cube from home before picking it because previous attempt picking up may have moved the cube
         self.status.config(
-            text=f"{colour.upper()}: attempt {self.stack_attempts}/{max_attempts} - locating cube ..."
+            text=f"{colour.upper()}: attempt {self.stack_attempts}/{max_attempts} - "
+            "separating from nearby cubes..."
         )
-        self.detect_colour(colour, self.continue_stack_step)
 
-    def continue_stack_step(self, positions):
-        # Pick the cube using its new detected position
+        self.optimise_result = {}
+
+        def optimise():
+            try:
+                self.optimise_result["coords"] = self.node.make_coord_optimal(Colour[colour.upper()])
+            except Exception as error:
+                self.optimise_result["error"] = error
+
+        self.optimise_thread = threading.Thread(target=optimise, daemon=True)
+        self.optimise_thread.start()
+        self.root.after(100, self.check_optimise_result)
+
+    def check_optimise_result(self):
+        # Wait for make_coord_optimal, then measure the rotation and pick
+        if self.optimise_thread.is_alive():
+            self.root.after(100, self.check_optimise_result)
+            return
+
+        if "error" in self.optimise_result:
+            self.stop_stacking(f"Could not get clear coordinates: {self.optimise_result['error']}")
+            return
+
         colour = self.stack_sequence[self.stack_index]
-
-        if positions is None:
-            self.stop_stacking(f"Vision request failed while locating the {colour.upper()} cube")
-            return
-
-        candidates = self.off_stack(positions)
-        if not candidates:
-            self.stop_stacking(
-                f"The {colour.upper()} cube could not be found on the table. \n"
-                "Check that it is in the camera view, then run DETECT BLOCKS again"
-            )
-            return
-
-        #If more than one block of this colour is seen, use the one nearest where it was last seen
-        last = self.last_positions.get(colour.upper())
-        if last is not None:
-            candidates.sort(key=lambda p: math.hypot(p[0] - last[0], p[1] - last[1]))
-        x, y, z = candidates[0]
-        self.last_positions[colour.upper()] = (x, y, z)
+        coords = self.optimise_result["coords"]
+        self.last_positions[colour.upper()] = (coords.x, coords.y, 0.0)
 
         # Apply the same grasp offset as cli.py so that the gripper reaches the centre of the cube
         offset = float(self.node.get_parameter("grasp_offset").value)
-        target = push_out(TableCoordinates(float(x), float(y)), offset)
+        target = push_out(coords, offset)
         self.node.get_logger().info(
-            f"{colour.upper()}: detected ({x:.3f}, {y:.3f}) -> grasping at "
+            f"{colour.upper()}: detected ({coords.x:.3f}, {coords.y:.3f}) -> grasping at "
             f"({target.x:.3f}, {target.y:.3f}) with offset {offset * 100:.1f} cm"
         )
 

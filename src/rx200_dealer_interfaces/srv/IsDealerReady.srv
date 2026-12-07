@@ -1,0 +1,5 @@
+# Request
+---
+# Response
+bool ready
+string error ""
