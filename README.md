@@ -44,7 +44,8 @@ The x and y coordinates provided for pick-up and drop-off points must allow for 
 
 The CLI first sends the robot to the pickup position. When it reaches the position, place the card block between the gripper fingers and press Enter. Type `c` or `cancel` to cancel before the pick-and-place operation begins. The robot then closes the gripper, lifts from pickup, moves above the drop-off point, lowers the card, opens the gripper, and retreats.
 
-<img width="752" height="689" alt="Screenshot 2026-11-02 at 13 52 08" src="https://github.com/user-attachments/assets/bf5c7e4c-6d52-4d54-853c-8822d489e74c" />
+<img width="752" height="689" alt="Screenshot 2026-11-02 at 13 52 08" src="<img width="336" height="338" alt="image" src="https://github.com/user-attachments/assets/e1ecb0ac-dce2-43f0-a867-a0d24c16765f" />
+" />
 
 To calculate the radius     
   
