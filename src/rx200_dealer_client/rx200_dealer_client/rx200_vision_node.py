@@ -21,7 +21,7 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from cv_bridge import CvBridge
 from typing import Any
-from sensor_msgs.msg import Image
+from sensor_msgs.msg import Image, CameraInfo
 import cv2
 from rclpy.task import Future
 
@@ -80,6 +80,9 @@ class RX200VisionNode(Node):
         self.declare_parameter("rotation_outlier_deg", 8.0)
         self.declare_parameter("min_contour_area", 150.0)
 
+        # Update to how cubes are found: 
+        self.declare_parameter("detection_method", "image")
+
         self.set_params_client = self.create_client(
             FilterParams,
             f'/pc_filter/set_filter_params',
@@ -100,8 +103,20 @@ class RX200VisionNode(Node):
         self.latest_img = None
         self.create_subscription(Image, '/camera/camera/color/image_raw', self._get_image_cb, 1, callback_group=ReentrantCallbackGroup())
 
+        # Depth aligned to the colour image
+        self.latest_depth = None
+        self.camera_info = None
+        self.create_subscription(Image, '/camera/camera/aligned_depth_to_color/image_raw', self._get_depth_cb, 1, callback_group=ReentrantCallbackGroup())
+        self.create_subscription(CameraInfo, '/camera/camera/aligned_depth_to_color/camera_info', self._get_camera_info_cb, 1, callback_group=ReentrantCallbackGroup())
+
     def _get_image_cb(self, msg: Image):
         self.latest_img = msg
+
+    def _get_depth_cb(self, msg: Image):
+        self.latest_depth = msg
+
+    def _get_camera_info_cb(self, msg: CameraInfo):
+        self.camera_info = msg
 
     async def _set_filter_params(self):
         # Based on the params we set in class
@@ -156,8 +171,15 @@ class RX200VisionNode(Node):
     def _get_contours(self, colour: Colour) -> list[Any]:
         if self.latest_img is None:
             raise RuntimeError("No image cached, cant get OpenCV contours")
+        
+        # bgr = self.bridge.imgmsg_to_cv2(self.latest_img, desired_encoding='bgr8')
+        mask = self._get_mask(colour, self.latest_img)
+        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        return contours
 
-        bgr = self.bridge.imgmsg_to_cv2(self.latest_img, desired_encoding='bgr8')
+    def _get_mask(self, colour: Colour, img_img: Image):
+        # HSV mask for one colour in one image
+        bgr = self.bridge.imgmsg_to_cv2(img_img, desired_encoding='bgr8')
         hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
 
         mask = None
@@ -173,8 +195,9 @@ class RX200VisionNode(Node):
             case _:
                 raise NotImplementedError(f"No support for getting masks for colour {colour}")
 
-        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        return contours
+        # contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        # return contours
+        return mask
 
     async def _sleep(self, seconds: float):
         future = Future()
@@ -260,7 +283,11 @@ class RX200VisionNode(Node):
     async def _get_clusters(self, reference_frame: str, colour: Colour) -> list[Position]:
         self.get_logger().info(f"get clusters called for colour {colour}")
 
-        filtered_clusters = await self._get_cluster_infos(colour)
+        # filtered_clusters = await self._get_cluster_infos(colour)
+        if self.get_parameter("detection_method").value == "image":
+            filtered_clusters = self._image_clusters(colour)
+        else:
+            filtered_clusters = await self._get_cluster_infos(colour)
         if len(filtered_clusters) == 0:
             self.get_logger().warning(f"No clusters found with the colour {colour}")
             return []
@@ -297,6 +324,54 @@ class RX200VisionNode(Node):
             output.append(position)
 
         return output
+    
+    def _image_clusters(self, colour: Colour) -> list[ClusterInfo]:
+        # Colour-first detection
+        num = int(self.get_parameter("num_samples").value)
+        period = float(self.get_parameter("sample_period").value)
+        masks, depths, last_stamp = [], [], None
+        for i in range(num):
+            img, depth_msg = self.latest_img, self.latest_depth
+            if img is not None and depth_msg is not None and self.camera_info is not None:
+                stamp = (img.header.stamp.sec, img.header.stamp.nanosec)
+                if stamp != last_stamp: # ONly use new frames
+                    last_stamp = stamp
+                    masks.append(self._get_mask(colour, img) > 0)
+                    depth = self.bridge.imgmsg_to_cv2(depth_msg, desired_encoding='passthrough').astype(numpy.float32) / 1000.0 #mm -> m
+                    depth[depth == 0] = numpy.nan # 0 = no depth reading
+                    depths.append(depth)
+            if i < num - 1:
+                time.sleep(period)
+        if not masks:
+            raise RuntimeError("No colour/depth images recieved, is the camera running with align_depth:=true?")
+
+        # Colour vote: keep pixels that were this colour in enough of the frames
+        needed = max(1, math.ceil(float(self.get_parameter("min_match_ratio").value) * len(masks)))
+        mask = ((numpy.sum(masks, axis = 0) >= needed) * 255).astype(numpy.uint8)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, numpy.ones((3, 3), numpy.uint8)) # Remove specks
+        depth = numpy.nanmedian(numpy.stack(depths), axis=0)
+
+        fx, fy = self.camera_info.k[0], self.camera_info.k[4]
+        cx, cy = self.camera_info.k[2], self.camera_info.k[5]
+        clusters = []
+        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for contour in contours:
+            if cv2.contourArea(contour) < float(self.get_parameter("min_contour_area").value):
+                continue
+            blob = numpy.zeros(mask.shape, dtype=numpy.uint8)
+            cv2.drawContours(blob, [contour], -1, 255, thickness=cv2.FILLED)
+            zs = depth[(blob > 0) & ~numpy.isnan(depth)]
+            if len(zs) == 0:
+                continue
+            m = cv2.moments(contour)
+            u, v, z = m["m10"] / m["m00"], m["m01"] / m["m00"], float(numpy.median(zs))
+            cluster = ClusterInfo()
+            cluster.frame_id = self.latest_depth.header.frame_id
+            cluster.position.x, cluster.position.y, cluster.position.z = (u - cx) * z / fx, (v - cy) * z / fy, z
+            clusters.append(cluster)
+            self.get_logger().info(f"{colour.name} blob at pixel ({u:.0f}, {v:.0f}, depth {z:.3f} m")
+        self.get_logger().info(f"Image detection: {len(clusters)} {colour.name} blob(s) from {len(masks)} frame(s)")
+        return clusters
 
     async def _sample_clusters(self) -> list[list[ClusterInfo]]:
         num_samples = int(self.get_parameter("num_samples").value)
