@@ -32,6 +32,7 @@ DRAG_CARD_SRV_NAME: str = 'drag_card'
 IS_DEALER_READY_SRV_NAME: str = 'is_dealer_ready'
 ABOVE_TABLE_Z: float = 0.12
 ON_TABLE_Z: float = 0.01
+NUMBER_VANTAGE_POINTS: int = 3
 
 @dataclass
 class TableCoordinates:
@@ -114,12 +115,21 @@ class RX200DealerClientNode(Node):
 
         # Upright home position as exact angles (in radians), recorded from simulated robot in 'Upright' pose from RViz in /joint_states
         self.home_joints = {
-            'waist': -0.004601942375302315,
+            'waist': 0.0,
             'shoulder': -0.09050486981868744,
             'elbow': -0.7746603488922119,
             'wrist_angle': 1.7625439167022705,
             'wrist_rotate': 0.0,
         }
+        vantage_1 = self.home_joints.copy()
+        vantage_1['waist'] = 0.7854
+        vantage_2 = self.home_joints.copy()
+        vantage_2['waist'] = -0.7854
+        self.vantage_points = [
+            self.home_joints,
+            vantage_1,
+            vantage_2,
+        ]
         self.home_pose = lambda: self.send_joint_pose(self.home_joints) # Updates for upright home position according to RViz coordinates
         self.step_delay = 0.5 # seconds to wait between steps
 
@@ -253,7 +263,14 @@ class RX200DealerClientNode(Node):
 
         self.step = 0
         self._busy = True
-        self.sequence = self._camera_vantage_sequence()
+        try:
+            self.sequence = self._camera_vantage_sequence(request.vantage_point)
+        except ValueError as exc:
+            response.accepted = False
+            response.error = str(exc)
+            self.get_logger().fatal(f"Couldn't go home {exc}")
+            self._enter_fault(str(exc))
+            return response
 
         response.accepted = True
         response.error = ""
@@ -458,9 +475,12 @@ class RX200DealerClientNode(Node):
             ("return home", self.home_pose),
         ]
 
-    def _camera_vantage_sequence(self):
+    def _camera_vantage_sequence(self, vantage_point: int):
+        if vantage_point < 0 or vantage_point >= NUMBER_VANTAGE_POINTS:
+            raise ValueError(f"The vantage point number provided ({vantage_point}) is not valid")
+
         return [
-            ("home", self.home_pose),
+            ("home", lambda: self.send_joint_pose(self.vantage_points[vantage_point])),
             ("release gripper", lambda: self.send_gr_pose(True)),
         ]
 

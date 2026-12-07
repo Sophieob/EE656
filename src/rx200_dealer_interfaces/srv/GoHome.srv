@@ -1,4 +1,5 @@
 # Request
+uint8 vantage_point # 1 of three vantage points
 ---
 # Response
 bool accepted

@@ -23,6 +23,9 @@ from cv_bridge import CvBridge
 from typing import Any
 from sensor_msgs.msg import Image
 import cv2
+from rx200_dealer_client.rx200_dealer_client_node import NUMBER_VANTAGE_POINTS, GO_HOME_SRV_NAME, IS_DEALER_READY_SRV_NAME
+from rx200_dealer_interfaces.srv import GoHome, IsDealerReady
+from rclpy.task import Future
 
 GET_CLUSTER_COORDINATES_SRV_NAME: str = "get_cluster_coordinates"
 GET_CLUSTER_TOP_ROTATION_SRV_NAME: str = "get_cluster_top_rotation"
@@ -91,6 +94,16 @@ class RX200VisionNode(Node):
             callback_group=ReentrantCallbackGroup(),
         )
         self._wait_for_service(self.get_cluster_positions_client)
+        self.go_home_client = self.create_client(
+            GoHome,
+            GO_HOME_SRV_NAME,
+            callback_group=ReentrantCallbackGroup(),
+        )
+        self.is_dealer_ready_client = self.create_client(
+            IsDealerReady,
+            IS_DEALER_READY_SRV_NAME,
+            callback_group=ReentrantCallbackGroup(),
+        )
 
         self.tf_buffer = tf2_ros.Buffer()
         self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
@@ -175,6 +188,17 @@ class RX200VisionNode(Node):
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         return contours
 
+    async def _sleep(self, seconds: float):
+        future = Future()
+
+        def on_timeout():
+            timer.cancel()
+            future.set_result(None)
+
+        timer = self.create_timer(seconds, on_timeout, callback_group=ReentrantCallbackGroup())
+        await future
+        self.destroy_timer(timer)
+
     def _single_rotation(self, colour: Colour):
         # Top-face angle in degrees (-45, 45) from the latest image, or None if the cube isn't visible
         contours = self._get_contours(colour)
@@ -183,9 +207,9 @@ class RX200VisionNode(Node):
         if not contours:
             return None
         largest_contour = max(contours, key=cv2.contourArea)
-        (cx, cy), (width, height), angle = cv2.minAreaRect(largest_contour)
-        # A square looks the same every 90 degrees so fold any angle into -45, 45 (smallest gripper turn)
-        return ((angle + 45.0) % 90.0) - 45.0 # Eeee... I think this hsould work
+        _, _, angle = cv2.minAreaRect(largest_contour)
+        # Square looks the same every 90 degrees so transform any angle into -45, 45 (smallest gripper turn)
+        return ((angle + 45.0) % 90.0) - 45.0
 
     async def _get_cluster_top_rotation(self, colour: Colour) -> float:
         num = int(self.get_parameter("rotation_samples").value)
@@ -201,7 +225,7 @@ class RX200VisionNode(Node):
                 if angle is not None:
                     angles.append(angle)
             if i < num - 1:
-                time.sleep(period)
+                await self._sleep(period)
 
         if not angles:
             raise RuntimeError(F"No contours found for colour {colour}, can't determine cluster orientation")
@@ -248,7 +272,14 @@ class RX200VisionNode(Node):
     async def _get_clusters(self, reference_frame: str, colour: Colour) -> list[Position]:
         self.get_logger().info(f"get clusters called for colour {colour}")
 
-        filtered_clusters = await self._get_cluster_infos(colour)
+        filtered_clusters = []
+        next_vantage = 0
+        while len(filtered_clusters) == 0 and next_vantage < NUMBER_VANTAGE_POINTS:
+            await self.go_home_client.call_async(GoHome.Request(vantage_point=next_vantage))
+            next_vantage += 1
+            await self._sleep(5)
+            filtered_clusters = await self._get_cluster_infos(colour)
+
         if len(filtered_clusters) == 0:
             self.get_logger().warning(f"No clusters found with the colour {colour}")
             return []
@@ -294,7 +325,7 @@ class RX200VisionNode(Node):
             response = await self.get_cluster_positions_client.call_async(ClusterInfoArray.Request())
             samples.append(list(response.clusters))
             if i < num_samples -1:
-                time.sleep(period)
+                await self._sleep(period)
         return samples
 
     @staticmethod

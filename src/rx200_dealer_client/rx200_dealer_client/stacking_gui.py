@@ -1011,7 +1011,7 @@ class App:
 
         try:
             future = self.node.home_client.call_async(
-                GoHome.Request()
+                GoHome.Request(vantage_point=0)
             )
         except Exception as error:
             self.home_btn.config(state="normal")
