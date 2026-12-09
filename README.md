@@ -95,9 +95,6 @@ ros2 topic echo /rx200_dealer/status
 - Check that the workspace is clear before starting a stacking operation.
 - Monitor the robot and stop the system if unexpected movement occurs.
 
-## Repository
-
-GitHub: https://github.com/Sophieob/EE656
 
 <img width="674" height="674" alt="image" src="https://github.com/user-attachments/assets/c50b3331-f7e5-4282-a3ed-233b1e4dd7b8" />
 
@@ -107,6 +104,12 @@ To calculate the radius
 def get_radius(self) -> float:
   return math.hypot(self.x, self.y)
 ```
+
+## Repository
+
+GitHub: https://github.com/Sophieob/EE656
+
+<img width="4342" height="7185" alt="diagram" src="https://github.com/user-attachments/assets/23f6f2fe-dde5-439b-863f-5e9a7c1deefe" />
 
 Team members
 
