@@ -111,6 +111,43 @@ GitHub: https://github.com/Sophieob/EE656
 
 <img width="4342" height="7185" alt="diagram" src="https://github.com/user-attachments/assets/23f6f2fe-dde5-439b-863f-5e9a7c1deefe" />
 
+Directory structure:
+└── sophieob-ee656/
+    ├── README.md
+    └── src/
+        ├── rx200_dealer_client/
+        │   ├── package.xml
+        │   ├── setup.cfg
+        │   ├── setup.py
+        │   ├── launch/
+        │   │   └── dealer.launch.py
+        │   ├── resource/
+        │   │   └── rx200_dealer_client
+        │   ├── rx200_dealer_client/
+        │   │   ├── __init__.py
+        │   │   ├── cli.py
+        │   │   ├── rx200_dealer_client_node.py
+        │   │   ├── rx200_vision_node.py
+        │   │   └── stacking_gui.py
+        │   ├── test/
+        │   │   ├── test_copyright.py
+        │   │   ├── test_flake8.py
+        │   │   └── test_pep257.py
+        │   └── urdf/
+        │       └── rx200_external.urdf.xacro
+        └── rx200_dealer_interfaces/
+            ├── CMakeLists.txt
+            ├── package.xml
+            └── srv/
+                ├── DragCard.srv
+                ├── GetClusterCoordinates.srv
+                ├── GetClusterTopRotation.srv
+                ├── GoHome.srv
+                ├── IsDealerReady.srv
+                ├── PickAndPlaceCard.srv
+                ├── PointToPosition.srv
+                └── ValidatePickAndPlaceCard.srv
+
 Team members
 
 - Jason Rogena
