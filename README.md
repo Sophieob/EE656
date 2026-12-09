@@ -96,7 +96,7 @@ ros2 topic echo /rx200_dealer/status
 - Monitor the robot and stop the system if unexpected movement occurs.
 
 
-<img width="674" height="674" alt="image" src="https://github.com/user-attachments/assets/c50b3331-f7e5-4282-a3ed-233b1e4dd7b8" />
+<img width="674" height="674" alt="image" src="https://github.com/user-attachments/assets/99d2fdfa-5db1-4ca2-b86f-9dd8b4b3be94" />
 
 To calculate the radius     
   
