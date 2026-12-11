@@ -31,8 +31,8 @@ RED_HSV0_LOW=numpy.array([0,90,50],dtype=numpy.uint8)
 RED_HSV0_HI=numpy.array([5,255,255],dtype=numpy.uint8)
 RED_HSV1_LOW=numpy.array([162,90,50],dtype=numpy.uint8)  # red wraps around the end of the hue range
 RED_HSV1_HI=numpy.array([179,255,255],dtype=numpy.uint8)
-BLUE_HSV_LOW=numpy.array([99,90,50],dtype=numpy.uint8)
-BLUE_HSV_HI=numpy.array([117,255,255],dtype=numpy.uint8)
+BLUE_HSV_LOW=numpy.array([105,150,60],dtype=numpy.uint8)
+BLUE_HSV_HI=numpy.array([120,255,150],dtype=numpy.uint8)
 YELLOW_HSV_LOW=numpy.array([18,90,50],dtype=numpy.uint8)
 YELLOW_HSV_HI=numpy.array([27,255,255],dtype=numpy.uint8)
 
